@@ -1,0 +1,24 @@
+[
+  {"name":"广东省","children":[
+    {"name":"深圳市","children":[{"name":"南山区","children":[]},{"name":"福田区","children":[]}]},
+    {"name":"广州市","children":[{"name":"天河区","children":[]},{"name":"荔湾区","children":[]}]}
+  ]},
+  {"name":"浙江省","children":[
+    {"name":"杭州市","children":[{"name":"西湖区","children":[]},{"name":"滨江区","children":[]}]}
+  ]},
+  {"name":"江苏省","children":[
+    {"name":"南京市","children":[{"name":"鼓楼区","children":[]},{"name":"玄武区","children":[]}]}
+  ]},
+  {"name":"四川省","children":[
+    {"name":"成都市","children":[{"name":"武侯区","children":[]},{"name":"锦江区","children":[]}]}
+  ]},
+  {"name":"北京市","children":[
+    {"name":"北京市","children":[{"name":"朝阳区","children":[]},{"name":"海淀区","children":[]}]}
+  ]},
+  {"name":"上海市","children":[
+    {"name":"上海市","children":[{"name":"浦东新区","children":[]},{"name":"黄浦区","children":[]}]}
+  ]},
+  {"name":"湖北省","children":[
+    {"name":"武汉市","children":[{"name":"洪山区","children":[]},{"name":"江岸区","children":[]}]}
+  ]}
+]

@@ -1,0 +1,58 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: ninja3-family-manage
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://127.0.0.1:3306/ninja3_family?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&allowMultiQueries=true
+    username: ${DB_USER:root}
+    password: ${DB_PASSWORD}
+  jackson:
+    date-format: yyyy-MM-dd
+    time-zone: Asia/Shanghai
+    default-property-inclusion: non_null
+  sql:
+    init:
+      mode: never
+  servlet:
+    multipart:
+      max-file-size: 2MB
+      max-request-size: 3MB
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    # SQL 日志默认关闭（生产安全）；local profile 通过 application-local.yaml 打开 StdOutImpl
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
+  global-config:
+    db-config:
+      id-type: assign_id
+      table-prefix: t_
+
+jwt:
+  secret: ${JWT_SECRET}
+  expiration: 86400000
+  # true=校验服务平台签发的 token（生产）；false=本地签发/校验（开发自测）
+  platform-token: false
+
+platform:
+  # 服务平台 base-url，预留对接：账号校验、订阅状态复核
+  base-url: ${PLATFORM_BASE_URL:http://127.0.0.1:8080}
+  # 服务平台数据库 schema（分发账号 tenant_admin / 订阅 tenant 的权威数据源）
+  schema: ${PLATFORM_SCHEMA:dream_gatherer_service_platform}
+  # 订阅到期实时复核：生产必须开启（防会话中途过期）；仅本地联调可显式置 false
+  subscription-check: ${SUBSCRIPTION_CHECK:true}
+  # CORS 允许来源白名单（逗号分隔）；生产必须显式配置，不可用 *
+  cors-allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
+
+family:
+  # 演示种子数据开关：默认关闭，从头新建租户测试时避免空库被自动灌入演示数据。
+  # 需要前端联调演示数据时设 true 或用环境变量 FAMILY_SEED_ENABLED=true。
+  seed:
+    enabled: ${FAMILY_SEED_ENABLED:false}
+  # 管理职位人数上限（0 = 不限制；可通过环境变量覆盖）
+  role-limit:
+    vice: ${ROLE_LIMIT_VICE:2}
+    elder: ${ROLE_LIMIT_ELDER:4}

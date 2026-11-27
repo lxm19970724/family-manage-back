@@ -1,0 +1,98 @@
+package com.ninja.family.controller;
+
+import com.ninja.family.common.R;
+import com.ninja.family.dto.BizDtos;
+import com.ninja.family.entity.AbyssReport;
+import com.ninja.family.entity.TenantConfig;
+import com.ninja.family.security.VisitorContext;
+import com.ninja.family.service.AbyssScheduleService;
+import com.ninja.family.service.AbyssService;
+import com.ninja.family.service.PermissionService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+import java.util.Map;
+
+@RestController
+@RequestMapping("/api")
+@RequiredArgsConstructor
+public class AbyssController {
+    private final AbyssService abyssService;
+    private final AbyssScheduleService scheduleService;
+    private final PermissionService permissionService;
+
+    // ---- 深渊排班：管理端（leader/vice/elder 才有 abyss 页面权限，member/admin 一律 403） ----
+
+    @GetMapping("/abyss/teams")
+    public R<List<AbyssScheduleService.TeamView>> teams() {
+        permissionService.require("abyss");
+        return R.ok(scheduleService.teams(VisitorContext.tenantId()));
+    }
+
+    /** 成员端只读：仅返回自己所在队伍及队长，不挂 abyss 权限 */
+    @GetMapping("/abyss/my-team")
+    public R<AbyssScheduleService.TeamView> myTeam() {
+        return R.ok(scheduleService.myTeam(VisitorContext.tenantId(),
+                VisitorContext.account(), VisitorContext.memberId()));
+    }
+
+    @PostMapping("/abyss/teams")
+    public R<TenantConfig.Team> addTeam(@RequestBody BizDtos.TeamReq req) {
+        permissionService.require("abyss");
+        return R.ok(scheduleService.add(VisitorContext.tenantId(), req));
+    }
+
+    @PatchMapping("/abyss/teams/{teamId}")
+    public R<TenantConfig.Team> updateTeam(@PathVariable String teamId, @RequestBody BizDtos.TeamReq req) {
+        permissionService.require("abyss");
+        return R.ok(scheduleService.update(VisitorContext.tenantId(), teamId, req));
+    }
+
+    @DeleteMapping("/abyss/teams/{teamId}")
+    public R<BizDtos.Result> deleteTeam(@PathVariable String teamId) {
+        permissionService.require("abyss");
+        return R.ok(BizDtos.Result.of(scheduleService.delete(VisitorContext.tenantId(), teamId), "队伍已删除"));
+    }
+
+    @PostMapping("/abyss/teams/{teamId}/members")
+    public R<BizDtos.Result> assignMembers(@PathVariable String teamId, @RequestBody BizDtos.TeamAssignReq req) {
+        permissionService.require("abyss");
+        return R.ok(scheduleService.assign(VisitorContext.tenantId(), teamId, req == null ? null : req.getMemberIds()));
+    }
+
+    @PostMapping("/abyss/teams/{teamId}/captain")
+    public R<BizDtos.Result> setCaptain(@PathVariable String teamId, @RequestBody BizDtos.TeamCaptainReq req) {
+        permissionService.require("abyss");
+        return R.ok(scheduleService.setCaptain(VisitorContext.tenantId(), teamId, req == null ? null : req.getMemberId()));
+    }
+
+    @GetMapping("/abyss/reports/latest")
+    public R<AbyssReport> latest() {
+        return R.ok(abyssService.latest(VisitorContext.tenantId()));
+    }
+
+    /** 战报历史（家族管理员可切换查看）；普通成员无 records 权限，仅能看 latest 最近一期 */
+    @GetMapping("/abyss/reports")
+    public R<List<AbyssReport>> reports() {
+        permissionService.require("records");
+        return R.ok(abyssService.list(VisitorContext.tenantId()));
+    }
+
+    @PostMapping("/abyss/reports/import")
+    public R<BizDtos.Result> importReport(@RequestBody BizDtos.AbyssImportReq req) {
+        permissionService.require("records");
+        return R.ok(abyssService.importReport(VisitorContext.tenantId(), req));
+    }
+
+    @GetMapping("/abyss/settlements/{week}")
+    public R<Map<String, Boolean>> settled(@PathVariable String week) {
+        return R.ok(Map.of("settled", abyssService.isWeekSettled(VisitorContext.tenantId(), week)));
+    }
+
+    @PostMapping("/abyss/settle")
+    public R<AbyssService.SettleResult> settle(@RequestBody BizDtos.SettleReq req) {
+        permissionService.require("records");
+        return R.ok(abyssService.settle(VisitorContext.tenantId(), req));
+    }
+}

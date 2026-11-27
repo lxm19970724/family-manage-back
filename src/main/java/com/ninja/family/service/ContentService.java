@@ -1,0 +1,116 @@
+package com.ninja.family.service;
+
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.ninja.family.common.PageResult;
+import com.ninja.family.dto.BizDtos;
+import com.ninja.family.entity.Announcement;
+import com.ninja.family.entity.Moment;
+import com.ninja.family.mapper.AnnouncementMapper;
+import com.ninja.family.mapper.MomentMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+
+@Service
+@RequiredArgsConstructor
+public class ContentService extends ServiceImpl<AnnouncementMapper, Announcement> {
+    private final MomentMapper momentMapper;
+    private final IdGenerator idGen;
+
+    public PageResult<Announcement> announcements(String tenantId, String status, String kind, int page, int size) {
+        var qw = Wrappers.lambdaQuery(Announcement.class).eq(Announcement::getTenantId, tenantId);
+        if (StringUtils.hasText(status) && !"all".equals(status)) qw.eq(Announcement::getStatus, status);
+        if (StringUtils.hasText(kind) && !"all".equals(kind)) qw.eq(Announcement::getKind, kind);
+        qw.orderByDesc(Announcement::getPinned).orderByDesc(Announcement::getPublishedAt);
+        IPage<Announcement> p = baseMapper.selectPage(new Page<>(page, size), qw);
+        return PageResult.of(p.getRecords(), p.getTotal(), page, size);
+    }
+
+    @Transactional
+    public Announcement publish(String tenantId, BizDtos.AnnouncementReq req, String publisher) {
+        Announcement a = new Announcement();
+        a.setId(idGen.next("A"));
+        a.setTenantId(tenantId);
+        a.setKind(req.getKind() == null ? "公告" : req.getKind());
+        a.setTitle(req.getTitle());
+        a.setContent(req.getContent());
+        a.setPinned(Boolean.TRUE.equals(req.getPinned()));
+        a.setStatus("published");
+        a.setPublishedAt(LocalDateTime.now());
+        a.setPublisher(publisher);
+        baseMapper.insert(a);
+        return a;
+    }
+
+    @Transactional
+    public boolean togglePin(String tenantId, String id, Boolean pinned) {
+        Announcement a = baseMapper.selectById(id);
+        if (a == null || !tenantId.equals(a.getTenantId())) return false;
+        a.setPinned(pinned != null ? pinned : !Boolean.TRUE.equals(a.getPinned()));
+        baseMapper.updateById(a);
+        return true;
+    }
+
+    public PageResult<Moment> moments(String tenantId, int page, int size) {
+        IPage<Moment> p = momentMapper.selectPage(new Page<>(page, size),
+                Wrappers.lambdaQuery(Moment.class).eq(Moment::getTenantId, tenantId).orderByDesc(Moment::getTime));
+        return PageResult.of(p.getRecords(), p.getTotal(), page, size);
+    }
+
+    @Transactional
+    public boolean moderate(String tenantId, String id, Boolean approved) {
+        Moment m = momentMapper.selectById(id);
+        if (m == null || !tenantId.equals(m.getTenantId())) return false;
+        if (Boolean.TRUE.equals(approved)) m.setLikes((m.getLikes() == null ? 0 : m.getLikes()) + 1);
+        else m.setContent("[已隐藏] " + m.getContent());
+        momentMapper.updateById(m);
+        return true;
+    }
+
+    @Transactional
+    public Moment publishMoment(String tenantId, String memberId, String text) {
+        if (text == null || text.isBlank()) return null;
+        Moment m = new Moment();
+        m.setId(idGen.next("P", 4));
+        m.setTenantId(tenantId);
+        m.setMemberId(memberId);
+        m.setContent(text.trim());
+        m.setImages(new ArrayList<>());
+        m.setTime(LocalDateTime.now());
+        m.setLikes(0);
+        m.setComments(new ArrayList<>());
+        momentMapper.insert(m);
+        return m;
+    }
+
+    @Transactional
+    public Integer like(String tenantId, String id) {
+        Moment m = momentMapper.selectById(id);
+        if (m == null || !tenantId.equals(m.getTenantId())) return null;
+        m.setLikes((m.getLikes() == null ? 0 : m.getLikes()) + 1);
+        momentMapper.updateById(m);
+        return m.getLikes();
+    }
+
+    @Transactional
+    public boolean comment(String tenantId, String id, String name, String text) {
+        if (text == null || text.isBlank()) return false;
+        Moment m = momentMapper.selectById(id);
+        if (m == null || !tenantId.equals(m.getTenantId())) return false;
+        if (m.getComments() == null) m.setComments(new ArrayList<>());
+        Moment.Comment c = new Moment.Comment();
+        c.setName(name == null || name.isBlank() ? "成员" : name);
+        c.setText(text.trim());
+        m.getComments().add(c);
+        momentMapper.updateById(m);
+        return true;
+    }
+}
