@@ -8,6 +8,8 @@ import com.ninja.family.entity.PointRule;
 import com.ninja.family.security.VisitorContext;
 import com.ninja.family.service.PermissionService;
 import com.ninja.family.service.PointService;
+import com.ninja.family.service.RuleEngineService;
+import com.ninja.family.service.AbyssService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -20,6 +22,8 @@ import java.util.Map;
 public class PointController {
     private final PointService pointService;
     private final PermissionService permissionService;
+    private final RuleEngineService ruleEngine;
+    private final AbyssService abyssService;
 
     @GetMapping("/point-rules")
     public R<List<PointRule>> rules() {
@@ -43,6 +47,16 @@ public class PointController {
     public R<Boolean> deleteRule(@PathVariable String ruleId) {
         permissionService.require("rules");
         return R.ok(pointService.deleteRule(VisitorContext.tenantId(), ruleId));
+    }
+
+    /** 规则试算：按当前战报模拟命中，不写库 */
+    @PostMapping("/point-rules/{ruleId}/dry-run")
+    public R<RuleEngineService.DryRunResult> dryRun(@PathVariable String ruleId) {
+        permissionService.require("rules");
+        String tenantId = VisitorContext.tenantId();
+        var report = abyssService.latest(tenantId);
+        var ctx = ruleEngine.buildContext(tenantId, "DRY_RUN", report, VisitorContext.account());
+        return R.ok(ruleEngine.dryRun(tenantId, ruleId, ctx));
     }
 
     @GetMapping("/points/ledger")

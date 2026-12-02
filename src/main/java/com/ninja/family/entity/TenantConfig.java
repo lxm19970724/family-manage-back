@@ -5,7 +5,7 @@ import lombok.Data;
 import java.util.List;
 
 /**
- * 家族级配置：称号、队伍、权限（积分角色、分发账号）。
+ * 家族级配置：队伍、权限（积分角色、分发账号）。
  * 与前端 settings 页对齐。权限实时读取，不固化在 JWT。
  */
 @Data
@@ -15,8 +15,6 @@ public class TenantConfig {
     private String id;
     @TableField("tenant_id")
     private String tenantId;
-    @TableField(value = "titles_json", typeHandler = com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler.class)
-    private List<Title> titles;
     @TableField(value = "teams_json", typeHandler = com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler.class)
     private List<Team> teams;
     /** 允许接触积分/兑换的管理角色 */
@@ -25,14 +23,6 @@ public class TenantConfig {
     /** 平台分发的管理账号，一律不授予积分/兑换权限 */
     @TableField(value = "distributed_accounts_json", typeHandler = com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler.class)
     private List<String> distributedAccounts;
-
-    @Data
-    public static class Title {
-        private String id;
-        private String name;
-        private String color;
-        private String description;
-    }
 
     @Data
     public static class Team {

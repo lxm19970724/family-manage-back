@@ -8,7 +8,7 @@ USE ninja3_family;
 ALTER TABLE t_tenant COMMENT = '家族（租户）基础信息';
 ALTER TABLE t_family_user COMMENT = '本地登录账号（开发自测；生产管理员账号由平台分发）';
 ALTER TABLE t_member COMMENT = '家族成员';
-ALTER TABLE t_tenant_config COMMENT = '家族级配置（称号/队伍/权限）';
+ALTER TABLE t_tenant_config COMMENT = '家族级配置（队伍/权限）';
 ALTER TABLE t_geo_region COMMENT = '全国行政区元数据（GeoJSON 下钻用）';
 ALTER TABLE t_geo_geometry COMMENT = '行政区 GeoJSON 边界切片';
 ALTER TABLE t_change_record COMMENT = '成员变动记录';

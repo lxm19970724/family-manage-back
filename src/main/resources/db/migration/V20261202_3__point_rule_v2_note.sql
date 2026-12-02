@@ -1,0 +1,23 @@
+-- 积分规则 v2 结构化模型说明（无需 DDL）
+-- 新模型完整存于既有 t_point_rule.over_json 列，避免依赖 ALTER 权限：
+--   specVersion=2
+--   triggerType: MANUAL_BATCH / MANUAL_MEMBER / ON_UPLOAD / ON_MONTH_END
+--   scope: ABYSS_ROW / ALL_MEMBERS / SPECIFIED_MEMBERS
+--   conditionJoin: AND / OR
+--   conditions: [{field, op, value, value2}]  field=rank/damage/challenges/attendanceMonth/leaveMonth/qualifiedMonth/points/role/status
+--   action: {mode: FIXED/TIER/FORMULA, points, tiers, formula, cap}
+--   idempotency: PER_REPORT / PER_MONTH / NONE
+--   memberIds: []  validFrom / validUntil: yyyy-MM-dd
+--   qualifiedFloor: qualifiedMonth 条件的单次伤害达标线
+--
+-- 旧规则（specVersion 为空）仍按原 trigger 语义由统一引擎兼容执行，无需强制迁移。
+-- 存量规则升级为 v2 的幂等脚本见 backup/point-rules-before-v2.json 与本次升级记录。
+--
+-- 可选规范化（需 DDL 权限，当前 appuser 无此权限，留待 DBA 执行）：
+-- ALTER TABLE t_point_rule
+--   ADD COLUMN trigger_type VARCHAR(32) NULL COMMENT 'v2 触发类型',
+--   ADD COLUMN scope VARCHAR(32) NULL COMMENT 'v2 作用范围',
+--   ADD COLUMN conditions_json JSON NULL COMMENT 'v2 条件组',
+--   ADD COLUMN action_json JSON NULL COMMENT 'v2 执行动作',
+--   ADD COLUMN idempotency VARCHAR(16) NULL COMMENT 'v2 幂等粒度';
+-- ALTER TABLE t_point_ledger ADD COLUMN rule_id VARCHAR(64) NULL COMMENT '命中规则ID';

@@ -46,8 +46,9 @@ class AbyssReportDateTest {
         PointLedgerMapper ledgerMapper = mock(PointLedgerMapper.class);
         MemberMapper memberMapper = mock(MemberMapper.class);
         MemberService memberService = mock(MemberService.class);
+        RuleEngineService ruleEngine = mock(RuleEngineService.class);
         AbyssService service = new AbyssService(reportMapper, settledMapper, ruleMapper, ledgerMapper,
-                memberMapper, memberService, new IdGenerator());
+                memberMapper, memberService, new IdGenerator(), ruleEngine);
 
         AbyssReport old = new AbyssReport();
         old.setId("AR1"); old.setTenantId("T1"); old.setFile("2026-11-27_深渊战报.xlsx");

@@ -31,7 +31,6 @@ public class TenantService {
     private final AuditRecordMapper auditMapper;
     private final FamilyUserMapper userMapper;
     private final PlatformAccountService platformAccountService;
-    private final IdGenerator idGen;
 
     public Tenant get(String tenantId) {
         Tenant t = tenantMapper.selectById(tenantId);
@@ -108,7 +107,6 @@ public class TenantService {
             c = new TenantConfig();
             c.setId(tenantId);
             c.setTenantId(tenantId);
-            c.setTitles(new ArrayList<>());
             c.setTeams(new ArrayList<>());
             c.setPointRoles(new ArrayList<>());
             c.setDistributedAccounts(new ArrayList<>());
@@ -133,28 +131,6 @@ public class TenantService {
         c.setPointRoles(req.getPointRoles() == null ? List.of() : req.getPointRoles());
         c.setDistributedAccounts(req.getDistributedAccounts() == null ? List.of() : req.getDistributedAccounts());
         if (c.getId() == null) configMapper.insert(c); else configMapper.updateById(c);
-        return c;
-    }
-
-    @Transactional
-    public TenantConfig addTitle(String tenantId, BizDtos.TitleAddReq req) {
-        TenantConfig c = config(tenantId);
-        if (c.getTitles() == null) c.setTitles(new ArrayList<>());
-        TenantConfig.Title title = new TenantConfig.Title();
-        title.setId(idGen.next("TT"));
-        title.setName(req.getName());
-        title.setColor(req.getColor() == null ? "var(--brand-purple)" : req.getColor());
-        title.setDescription(req.getDescription());
-        c.getTitles().add(title);
-        if (c.getId() == null) configMapper.insert(c); else configMapper.updateById(c);
-        return c;
-    }
-
-    @Transactional
-    public TenantConfig deleteTitle(String tenantId, String titleId) {
-        TenantConfig c = config(tenantId);
-        if (c.getTitles() != null) c.getTitles().removeIf(t -> titleId.equals(t.getId()));
-        configMapper.updateById(c);
         return c;
     }
 

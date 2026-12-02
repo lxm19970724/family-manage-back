@@ -35,6 +35,9 @@ public class PointLedger {
     /** 展示用：流水所属成员昵称（管理端申诉列表用，不落库） */
     @TableField(exist = false)
     private String memberName;
+    /** 展示用：命中的规则ID；v2 规则写入时编码进 autoKey，查询时回填（不落库） */
+    @TableField(exist = false)
+    private String ruleId;
 
     /** 手动减分申诉：成员填写的理由 */
     @TableField("appeal_reason")

@@ -35,9 +35,9 @@ CREATE TABLE IF NOT EXISTS t_member (
 
 CREATE TABLE IF NOT EXISTS t_tenant_config (
   id VARCHAR(64) NOT NULL, tenant_id VARCHAR(64) NOT NULL,
-  titles_json JSON, teams_json JSON, point_roles_json JSON, distributed_accounts_json JSON,
+  teams_json JSON, point_roles_json JSON, distributed_accounts_json JSON,
   PRIMARY KEY (id), KEY idx_cfg_tenant (tenant_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='家族级配置（称号/队伍/权限）';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='家族级配置（队伍/权限）';
 
 -- 行政区元数据：轻量、全量可缓存，支撑省/市/区三级下钻
 CREATE TABLE IF NOT EXISTS t_geo_region (
@@ -90,7 +90,7 @@ CREATE TABLE IF NOT EXISTS t_point_rule (
   type VARCHAR(16), cond VARCHAR(255), formula VARCHAR(255), points INT, cap INT, priority INT, enabled TINYINT, threshold INT,
   tiers_json JSON, over_json JSON,
   PRIMARY KEY (id), KEY idx_rule_tenant (tenant_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='积分规则';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='积分规则（v2 结构化配置存于 over_json：specVersion=2 / triggerType / scope / conditions / action / idempotency）';
 
 CREATE TABLE IF NOT EXISTS t_point_ledger (
   id VARCHAR(64) NOT NULL, tenant_id VARCHAR(64) NOT NULL, member_id VARCHAR(64), time DATETIME,

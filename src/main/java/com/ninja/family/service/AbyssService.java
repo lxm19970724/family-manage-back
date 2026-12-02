@@ -35,12 +35,13 @@ public class AbyssService {
     private final MemberMapper memberMapper;
     private final MemberService memberService;
     private final IdGenerator idGen;
+    private final RuleEngineService ruleEngine;
 
     /**
      * 深渊挑战固定每周五进行：一份战报归属其「战报日期」所在周最近的周五（含当天/之前）。
      * 战报日期优先取文件名中的挑战日期，兼容历史战报 date 字段/上传日。
      */
-    private static LocalDate fridayOf(AbyssReport report) {
+    public static LocalDate fridayOf(AbyssReport report) {
         return fridayOfDate(dateOf(report));
     }
 
@@ -63,7 +64,7 @@ public class AbyssService {
     }
 
     /** 战报归属日期：文件名日期优先（权威），其次 date 字段，最后上传日期 */
-    private static LocalDate dateOf(AbyssReport report) {
+    public static LocalDate dateOf(AbyssReport report) {
         LocalDate fromFile = parseReportDate(report.getFile());
         if (fromFile != null) return fromFile;
         try {
@@ -149,7 +150,7 @@ public class AbyssService {
                 .filter(r -> finalReportDate.equals(dateOf(r)))
                 .collect(java.util.stream.Collectors.toList());
         if (!duplicates.isEmpty()) {
-            rollbackAutoForDate(tenantId, reportDate);
+            ruleEngine.rollback(tenantId, autoScope(reportDate));
             List<String> ids = duplicates.stream().map(AbyssReport::getId).collect(java.util.stream.Collectors.toList());
             reportMapper.deleteBatchIds(ids);
             replaceNote = " / 同日旧战报已覆盖 " + duplicates.size() + " 份";
@@ -222,25 +223,23 @@ public class AbyssService {
             memberService.setAccountState(tenantId, uid, true, m.getId(), m.getNameDisplay(), m.getRole());
         }
 
-        // 自动触发规则：每次上传按优先级匹配（upload）+ 本月最后周五的月度出勤达标奖励（monthEnd）
-        String autoSummary = applyAutoTriggers(tenantId, report, req.getUploadedBy());
+        // 自动触发：统一交给规则引擎（ON_UPLOAD + ON_MONTH_END，含月末请假扣分）
+        String autoSummary = runAutoTriggers(tenantId, report, req.getUploadedBy());
 
         return BizDtos.Result.of(true,
                 "战报导入完成：" + report.getRows().size() + " 行 / 补建成员 " + created + " 人（账号密码均为 UID）"
                         + " / 恢复 " + restored + " 人 / 退出锁定 " + locked + " 人" + replaceNote + autoSummary);
     }
 
-    /** 规则是否配置了自动触发方式 */
+    /** 规则是否配置了自动触发（v2 按 triggerType，旧版按 trigger） */
     private static boolean isAutoRule(PointRule rule) {
-        return rule != null && rule.getOver() != null
-                && org.springframework.util.StringUtils.hasText(rule.getOver().getTrigger());
-    }
-
-    /** 本月（归属周五所在年月）最后一个周五 */
-    private static LocalDate lastFridayOfMonth(LocalDate friday) {
-        YearMonth ym = YearMonth.from(friday);
-        LocalDate last = ym.atEndOfMonth();
-        return last.minusDays((last.getDayOfWeek().getValue() - 5 + 7) % 7);
+        if (rule == null || rule.getOver() == null) return false;
+        PointRule.OverRule o = rule.getOver();
+        if (Integer.valueOf(2).equals(o.getSpecVersion())) {
+            String t = o.getTriggerType() == null ? "" : o.getTriggerType();
+            return !t.isBlank() && !"MANUAL_BATCH".equals(t) && !"MANUAL_MEMBER".equals(t);
+        }
+        return org.springframework.util.StringUtils.hasText(o.getTrigger());
     }
 
     /** 当月截至本次归属周五的战报；同一周五重复上传只保留最新一份，避免重复计入出勤/请假 */
@@ -255,173 +254,18 @@ public class AbyssService {
     }
 
     /**
-     * 战报上传后执行自动触发规则，返回追加到导入结果的摘要。
-     * upload：对本次战报每行按优先级命中第一条上传型自动规则发放；
-     * monthEnd：仅当本次归属周五是该月最后一个周五时，统计当月全部战报的达标次数并奖励；
-     * monthEndAbsent：每次上传都按当月累计请假次数判断，达到阈值的成员每人每月扣一次。
+     * 战报上传后执行自动触发规则（统一引擎），返回追加到导入结果的摘要。
+     * ON_UPLOAD：每次上传按优先级对每行命中；ON_MONTH_END：月末最后周五按出勤统计；
+     * 请假扣分作为 ON_UPLOAD 的条件规则每次上传按当月累计判断。
      */
-    private String applyAutoTriggers(String tenantId, AbyssReport report, String operator) {
-        List<PointRule> enabled = ruleMapper.selectList(
-                Wrappers.lambdaQuery(PointRule.class).eq(PointRule::getTenantId, tenantId).eq(PointRule::getEnabled, true));
-        List<PointRule> autoRules = enabled.stream().filter(AbyssService::isAutoRule).collect(java.util.stream.Collectors.toList());
-        if (autoRules.isEmpty()) return "";
-        autoRules.sort(Comparator.comparingInt((PointRule r) -> r.getPriority() == null ? 99 : r.getPriority()).reversed());
-
-        LocalDate friday = fridayOf(report);
-        String scope = autoScope(dateOf(report));
+    private String runAutoTriggers(String tenantId, AbyssReport report, String operator) {
+        RuleEngineService.RuleContext ctx = ruleEngine.buildContext(tenantId, "ON_UPLOAD", report, operator);
+        RuleEngineService.ExecuteResult upload = ruleEngine.execute(tenantId, "ON_UPLOAD", ctx);
+        RuleEngineService.ExecuteResult monthEnd = ruleEngine.execute(tenantId, "ON_MONTH_END", ctx);
         StringBuilder summary = new StringBuilder();
-        int uploadGranted = applyUploadAutoRules(tenantId, report, friday, scope, autoRules, operator);
-        if (uploadGranted > 0) summary.append(" / 上传自动加分 ").append(uploadGranted).append(" 人次");
-
-        boolean lastFriday = friday.equals(lastFridayOfMonth(friday));
-        if (lastFriday) {
-            int monthGranted = applyMonthEndAutoRules(tenantId, friday, scope, autoRules, operator);
-            if (monthGranted > 0) summary.append(" / 月末出勤奖励 ").append(monthGranted).append(" 人次");
-        }
-        // 请假扣分不再等到月末最后一周：每次上传都按当前累计出勤判断
-        int absentDeducted = applyMonthEndAbsenceRules(tenantId, friday, scope, autoRules, operator);
-        if (absentDeducted > 0) summary.append(" / 请假扣分 ").append(absentDeducted).append(" 人次");
+        if (upload != null && upload.getGrantedCount() > 0) summary.append(" / 上传自动规则 ").append(upload.getGrantedCount()).append(" 人次");
+        if (monthEnd != null && monthEnd.getGrantedCount() > 0) summary.append(" / 月末自动规则 ").append(monthEnd.getGrantedCount()).append(" 人次");
         return summary.toString();
-    }
-
-    /** 上传型自动规则：按优先级对每行命中第一条规则发放；幂等键 = 归属周五 + 规则ID + 成员UID */
-    private int applyUploadAutoRules(String tenantId, AbyssReport report, LocalDate friday, String scope, List<PointRule> autoRules, String operator) {
-        int granted = 0;
-        List<PointRule> uploadRules = autoRules.stream()
-                .filter(r -> "upload".equalsIgnoreCase(r.getOver().getTrigger())).collect(java.util.stream.Collectors.toList());
-        if (uploadRules.isEmpty() || report.getRows() == null) return 0;
-        for (AbyssReport.AbyssRow row : report.getRows()) {
-            if (row == null || row.getUid() == null || row.getUid().isBlank() || Boolean.TRUE.equals(row.getAbsent())) continue;
-            Member m = memberService.findByAccount(tenantId, row.getUid().trim());
-            if (m == null) continue;
-            for (PointRule rule : uploadRules) {
-                Integer pts = matchUploadAutoRule(rule, row);
-                if (pts == null || pts == 0) continue;
-                String key = "AUTO-U|" + friday + "|" + rule.getId() + "|" + row.getUid().trim();
-                if (!markAutoOnce(tenantId, key, operator, 1)) continue;
-                grantAuto(tenantId, m, pts, "自动触发·上传（" + rule.getName() + "）", operator, key, scope);
-                granted++;
-                break; // 命中第一条即止，与手动结算的优先级语义一致
-            }
-        }
-        return granted;
-    }
-
-    /** 上传型自动规则的单行匹配：名次区间 > 伤害门槛 > 固定分 */
-    private Integer matchUploadAutoRule(PointRule rule, AbyssReport.AbyssRow row) {
-        int rank = row.getRank() == null ? 999 : row.getRank();
-        if (rule.getTiers() != null) {
-            for (PointRule.Tier tier : rule.getTiers()) {
-                if (rank >= tier.getFrom() && rank <= tier.getTo()) return tier.getPoints();
-            }
-        }
-        if (rule.getThreshold() != null && row.getDamage() != null && row.getDamage() >= rule.getThreshold()) {
-            return rule.getPoints() == null ? 0 : rule.getPoints();
-        }
-        return null;
-    }
-
-    /** 月末出勤型自动规则：统计归属周五在当月内的全部战报，伤害达标的周数 >= 需达标次数即奖励 */
-    private int applyMonthEndAutoRules(String tenantId, LocalDate friday, String scope, List<PointRule> autoRules, String operator) {
-        List<PointRule> monthRules = autoRules.stream()
-                .filter(r -> "monthEnd".equalsIgnoreCase(r.getOver().getTrigger())).collect(java.util.stream.Collectors.toList());
-        if (monthRules.isEmpty()) return 0;
-        YearMonth ym = YearMonth.from(friday);
-        List<AbyssReport> monthReports = monthReports(tenantId, ym, friday);
-
-        int granted = 0;
-        for (PointRule rule : monthRules) {
-            PointRule.OverRule cfg = rule.getOver();
-            long floor = cfg.getDamageFloor() == null ? 0 : cfg.getDamageFloor();
-            int required = cfg.getQualifiedTimes() == null || cfg.getQualifiedTimes() < 1 ? 4 : cfg.getQualifiedTimes();
-            int bonus = cfg.getBonus() == null ? 0 : cfg.getBonus();
-            if (bonus == 0) continue;
-            Map<String, Integer> qualifiedByUid = new HashMap<>();
-            for (AbyssReport r : monthReports) {
-                if (r.getRows() == null) continue;
-                Set<String> seenInReport = new HashSet<>();
-                for (AbyssReport.AbyssRow row : r.getRows()) {
-                    if (row == null || row.getUid() == null || row.getUid().isBlank() || Boolean.TRUE.equals(row.getAbsent())) continue;
-                    if (row.getDamage() == null || row.getDamage() < floor) continue;
-                    String uid = row.getUid().trim();
-                    if (seenInReport.add(uid)) qualifiedByUid.merge(uid, 1, Integer::sum);
-                }
-            }
-            // 每人每月只奖励一次：先达到阈值的先发，后续成员达标仍可发放
-            for (Map.Entry<String, Integer> e : qualifiedByUid.entrySet()) {
-                if (e.getValue() < required) continue;
-                String key = "AUTO-M|" + ym + "|" + rule.getId() + "|" + e.getKey();
-                if (!markAutoOnce(tenantId, key, operator, 1)) continue;
-                Member m = memberService.findByAccount(tenantId, e.getKey());
-                if (m == null) continue;
-                grantAuto(tenantId, m, bonus, "自动触发·月末出勤（" + rule.getName() + "，" + e.getValue() + "/" + required + "次）", operator, key, scope);
-                granted++;
-            }
-        }
-        return granted;
-    }
-
-    /**
-     * 请假自动扣分：每次战报上传都按当月累计出勤判断，不再限月末最后一周。
-     * 请假 = 未参与（战报无该行 / 标记 absent / 无有效伤害）或 混三（挑战次数 < lowChallenge）。
-     * 达到 missedTimes 的成员每月扣一次，幂等键 = 月份 + 规则ID + 成员UID。
-     */
-    private int applyMonthEndAbsenceRules(String tenantId, LocalDate friday, String scope, List<PointRule> autoRules, String operator) {
-        List<PointRule> absenceRules = autoRules.stream()
-                .filter(r -> "monthEndAbsent".equalsIgnoreCase(r.getOver().getTrigger())).collect(java.util.stream.Collectors.toList());
-        if (absenceRules.isEmpty()) return 0;
-        YearMonth ym = YearMonth.from(friday);
-        List<AbyssReport> monthReports = monthReports(tenantId, ym, friday);
-        int totalSessions = monthReports.size();
-        if (totalSessions == 0) return 0;
-
-        // 每份战报 uid -> 有效参与行（未缺席、有伤害），用于判定混三
-        List<Map<String, AbyssReport.AbyssRow>> sessions = new ArrayList<>();
-        for (AbyssReport r : monthReports) {
-            Map<String, AbyssReport.AbyssRow> present = new HashMap<>();
-            if (r.getRows() != null) {
-                for (AbyssReport.AbyssRow row : r.getRows()) {
-                    if (row == null || row.getUid() == null || row.getUid().isBlank()) continue;
-                    if (Boolean.TRUE.equals(row.getAbsent())) continue;
-                    if (row.getDamage() == null || row.getDamage() <= 0) continue;
-                    present.putIfAbsent(row.getUid().trim(), row);
-                }
-            }
-            sessions.add(present);
-        }
-        List<Member> activeMembers = memberMapper.selectList(
-                Wrappers.lambdaQuery(Member.class).eq(Member::getTenantId, tenantId)).stream()
-                .filter(AbyssService::isActive)
-                .filter(m -> m.getAccount() != null && !m.getAccount().isBlank())
-                .collect(java.util.stream.Collectors.toList());
-
-        int deducted = 0;
-        for (PointRule rule : absenceRules) {
-            PointRule.OverRule cfg = rule.getOver();
-            int threshold = cfg.getMissedTimes() == null || cfg.getMissedTimes() < 1 ? 2 : cfg.getMissedTimes();
-            int penalty = Math.abs(cfg.getMissedPenalty() == null ? 0 : cfg.getMissedPenalty());
-            if (penalty == 0) continue;
-            int lowChallenge = cfg.getLowChallenge() == null ? 0 : cfg.getLowChallenge();
-            for (Member m : activeMembers) {
-                String uid = m.getAccount().trim();
-                int leave = 0;
-                for (Map<String, AbyssReport.AbyssRow> session : sessions) {
-                    AbyssReport.AbyssRow row = session.get(uid);
-                    if (row == null) { leave++; continue; } // 未参与
-                    if (lowChallenge > 0 && (row.getChallenges() == null || row.getChallenges() < lowChallenge)) {
-                        leave++; // 混三
-                    }
-                }
-                if (leave < threshold) continue;
-                // 每人每月只扣一次；后续上传即使请假次数继续增加也不重复扣
-                String key = "AUTO-MA|" + ym + "|" + rule.getId() + "|" + uid;
-                if (!markAutoOnce(tenantId, key, operator, 1)) continue;
-                grantAuto(tenantId, m, -penalty,
-                        "自动触发·请假（" + rule.getName() + "，请假 " + leave + "/" + totalSessions + " 次）", operator, key, scope);
-                deducted++;
-            }
-        }
-        return deducted;
     }
 
     /**
@@ -626,7 +470,7 @@ public class AbyssService {
         return sb.toString().trim();
     }
 
-    private static boolean isActive(Member m) {
+    public static boolean isActive(Member m) {
         return m != null && !"left".equals(m.getStatus()) && !"removed".equals(m.getStatus())
                 && !"inactive".equals(m.getAccountStatus());
     }
@@ -698,11 +542,9 @@ public class AbyssService {
             result.setCreated(memberService.createMissingFromReport(tenantId, rows));
         }
 
-        // 自动触发规则在上传时独立处理，手动结算不重复命中
-        List<PointRule> rules = ruleMapper.selectList(
-                Wrappers.lambdaQuery(PointRule.class).eq(PointRule::getTenantId, tenantId).eq(PointRule::getEnabled, true)).stream()
-                .filter(r -> !isAutoRule(r)).collect(java.util.stream.Collectors.toList());
-        rules.sort(Comparator.comparingInt((PointRule r) -> r.getPriority() == null ? 99 : r.getPriority()).reversed());
+        // 手动结算规则：由统一引擎求值（自动规则在上传时已处理，此处不重复命中）
+        List<PointRule> rules = ruleEngine.rulesFor(tenantId, "MANUAL_BATCH");
+        RuleEngineService.RuleContext ctx = ruleEngine.buildContext(tenantId, "MANUAL_BATCH", report, req.getOperator());
 
         for (AbyssReport.AbyssRow row : rows) {
             if (Boolean.TRUE.equals(row.getAbsent())) continue;
@@ -710,11 +552,13 @@ public class AbyssService {
             Member m = memberService.findByAccount(tenantId, row.getUid());
             if (m == null) { result.issue("未登记 UID " + row.getUid()); continue; }
 
+            RuleEngineService.Subject subject = RuleEngineService.Subject.of(
+                    m, row, ctx.getMonthlyStats().get(row.getUid() == null ? "" : row.getUid().trim()));
             int award = 0;
             String hit = "";
             for (PointRule rule : rules) {
-                Integer pts = matchRule(rule, row);
-                if (pts != null) { award = pts; hit = rule.getName(); break; }
+                Integer pts = ruleEngine.evaluate(rule, subject, ctx);
+                if (pts != null && pts != 0) { award = pts; hit = rule.getName(); break; }
             }
             if (award == 0) continue;
 
@@ -754,20 +598,4 @@ public class AbyssService {
         return result;
     }
 
-    private Integer matchRule(PointRule rule, AbyssReport.AbyssRow row) {
-        int rank = row.getRank() == null ? 999 : row.getRank();
-        int challenges = row.getChallenges() == null ? 0 : row.getChallenges();
-        if (rule.getOver() != null && rank > rule.getOver().getRank() && challenges >= rule.getOver().getMinChallenges()) {
-            return rule.getOver().getPoints();
-        }
-        if (rule.getTiers() != null) {
-            for (PointRule.Tier tier : rule.getTiers()) {
-                if (rank >= tier.getFrom() && rank <= tier.getTo()) return tier.getPoints();
-            }
-        }
-        if ("damage".equals(rule.getType()) && row.getDamage() != null) {
-            return rule.getPoints() == null ? 0 : rule.getPoints();
-        }
-        return null;
-    }
 }

@@ -92,9 +92,9 @@ public class MemberService extends ServiceImpl<MemberMapper, Member> {
         if (StringUtils.hasText(m.getAccount())) tokenUtil.bump(m.getAccount());
         String shown = AccessControl.ROLE_MEMBER.equals(label) ? "成员" : label;
         addChange(tenantId, m, "role", shown, "manual", operator);
-        // 职位变更统一自动发布公告
+        // 职位变更统一自动发布公告：操作人展示名称而非登录账号
         autoAnnounce(tenantId, "职位变更公告",
-                operator + " 任命 " + m.getNameDisplay() + " 为" + shown + "，请留意家族身份变动");
+                displayOperator(tenantId, operator) + " 任命 " + m.getNameDisplay() + " 为" + shown + "，请留意家族身份变动");
         return BizDtos.Result.of(true, m.getNameDisplay() + " 已任命为" + shown);
     }
 
@@ -511,6 +511,19 @@ public class MemberService extends ServiceImpl<MemberMapper, Member> {
         c.setSource(source);
         c.setOperator(operator);
         changeMapper.insert(c);
+    }
+
+    /** 操作人展示名：成员昵称优先，其次登录账号姓名，最后回退账号本身 */
+    private String displayOperator(String tenantId, String operator) {
+        if (!StringUtils.hasText(operator)) return "系统";
+        Member operatorMember = findByAccount(tenantId, operator);
+        if (operatorMember != null && StringUtils.hasText(operatorMember.getNameDisplay())) {
+            return operatorMember.getNameDisplay();
+        }
+        FamilyUser user = userMapper.selectOne(Wrappers.lambdaQuery(FamilyUser.class)
+                .eq(FamilyUser::getAccount, operator).last("limit 1"));
+        if (user != null && StringUtils.hasText(user.getName())) return user.getName();
+        return operator;
     }
 
     private void autoAnnounce(String tenantId, String title, String content) {

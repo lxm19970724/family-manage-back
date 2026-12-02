@@ -201,13 +201,6 @@ public class BizDtos {
     }
 
     @Data
-    public static class TitleAddReq {
-        private String name;
-        private String color;
-        private String description;
-    }
-
-    @Data
     public static class AdminStatusReq {
         private String status;
     }

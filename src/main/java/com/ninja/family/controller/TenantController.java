@@ -41,18 +41,6 @@ public class TenantController {
         return R.ok(tenantService.savePermissions(VisitorContext.tenantId(), req));
     }
 
-    @PostMapping("/tenant/titles")
-    public R<TenantConfig> addTitle(@RequestBody BizDtos.TitleAddReq req) {
-        permissionService.require("settings");
-        return R.ok(tenantService.addTitle(VisitorContext.tenantId(), req));
-    }
-
-    @DeleteMapping("/tenant/titles/{titleId}")
-    public R<TenantConfig> deleteTitle(@PathVariable String titleId) {
-        permissionService.require("settings");
-        return R.ok(tenantService.deleteTitle(VisitorContext.tenantId(), titleId));
-    }
-
     @GetMapping("/tenant/subscription")
     public R<Tenant.SubscriptionView> subscription() {
         return R.ok(tenantService.get(VisitorContext.tenantId()).getSubscription());

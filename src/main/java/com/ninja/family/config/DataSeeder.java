@@ -149,11 +149,6 @@ public class DataSeeder implements ApplicationRunner {
         TenantConfig c = new TenantConfig();
         c.setId(TENANT_ID);
         c.setTenantId(TENANT_ID);
-        List<TenantConfig.Title> titles = new ArrayList<>();
-        titles.add(title("TT1", "豪杰", "var(--brand-purple)", "家族核心贡献者"));
-        titles.add(title("TT2", "精英", "var(--color-info)", "活跃贡献成员"));
-        titles.add(title("TT3", "新锐", "var(--brand-coral)", "新晋成员"));
-        c.setTitles(titles);
         List<TenantConfig.Team> teams = new ArrayList<>();
         String[] teamNames = {"一队·星渊", "二队·逐月", "三队·破晓", "四队·流光", "五队·长风", "六队·归途"};
         for (int i = 0; i < teamNames.length; i++) {
@@ -167,11 +162,6 @@ public class DataSeeder implements ApplicationRunner {
         c.setPointRoles(new ArrayList<>(List.of("leader", "vice", "elder")));
         c.setDistributedAccounts(new ArrayList<>(List.of("dev@xingyuan", "429108139")));
         configMapper.insert(c);
-    }
-
-    private TenantConfig.Title title(String id, String name, String color, String desc) {
-        TenantConfig.Title t = new TenantConfig.Title();
-        t.setId(id); t.setName(name); t.setColor(color); t.setDescription(desc); return t;
     }
 
     private void seedRules() {

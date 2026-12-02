@@ -106,7 +106,22 @@ public class PointService extends ServiceImpl<PointRuleMapper, PointRule> {
         qw.orderByDesc(PointLedger::getTime);
         IPage<PointLedger> p = ledgerMapper.selectPage(new Page<>(page, size), qw);
         fillOperatorNames(tenantId, p.getRecords());
+        fillRuleIds(p.getRecords());
         return PageResult.of(p.getRecords(), p.getTotal(), page, size);
+    }
+
+    /** 从 autoKey（AUTO-U|date|ruleId|uid / MAN|ruleId|uid）解析规则ID回填展示字段 */
+    private void fillRuleIds(List<PointLedger> records) {
+        if (records == null) return;
+        for (PointLedger l : records) {
+            String key = l.getAutoKey();
+            if (!StringUtils.hasText(key)) continue;
+            String[] parts = key.split("\\|");
+            if (parts.length >= 2 && (parts[0].startsWith("AUTO") || "MAN".equals(parts[0]))) {
+                String ruleId = parts[0].startsWith("AUTO") ? parts[2] : parts[1];
+                l.setRuleId(ruleId);
+            }
+        }
     }
 
     /**
