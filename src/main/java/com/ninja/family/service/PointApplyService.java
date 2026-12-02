@@ -22,11 +22,16 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /** 加分项配置 + 成员申请加分 + 管理端审批。审批通过才实际加分并写流水。 */
 @Service
 @RequiredArgsConstructor
 public class PointApplyService extends ServiceImpl<PointApplicationMapper, PointApplication> {
+    /** 附件只接受本站申请图片目录，不允许外链或路径穿越 */
+    private static final Pattern APPLICATION_IMAGE = Pattern.compile("^/api/files/applications/[A-Za-z0-9_.-]+$");
+    private static final int MAX_IMAGES = 3;
+
     private final PointApplyItemMapper itemMapper;
     private final MemberMapper memberMapper;
     private final PointLedgerMapper ledgerMapper;
@@ -92,10 +97,26 @@ public class PointApplyService extends ServiceImpl<PointApplicationMapper, Point
         // 锁定申请时的加分值，后续配置变更不影响在途申请
         app.setPoints(item.getPoints());
         app.setReason(req.getReason());
+        app.setAttachments(normalizeImages(req.getAttachments()));
         app.setStatus("pending");
         app.setAppliedAt(LocalDateTime.now());
         baseMapper.insert(app);
         return app;
+    }
+
+    /** 附件白名单校验：最多 3 张、去重、仅本站申请图片路径 */
+    private static List<String> normalizeImages(List<String> images) {
+        if (images == null || images.isEmpty()) return List.of();
+        if (images.size() > MAX_IMAGES) throw new BusinessException("最多上传 3 张图片");
+        List<String> clean = images.stream()
+                .filter(StringUtils::hasText)
+                .map(String::trim)
+                .distinct()
+                .toList();
+        for (String url : clean) {
+            if (!APPLICATION_IMAGE.matcher(url).matches()) throw new BusinessException("附件图片地址不合法");
+        }
+        return clean;
     }
 
     public PageResult<PointApplication> page(String tenantId, String memberId, String status, int page, int size) {
@@ -131,12 +152,14 @@ public class PointApplyService extends ServiceImpl<PointApplicationMapper, Point
             ledgerMapper.insert(ledger);
             app.setStatus("approved");
         } else if ("reject".equals(req.getAction())) {
+            if (!StringUtils.hasText(req.getReviewNote())) throw new BusinessException("请填写驳回原因");
             app.setStatus("rejected");
         } else {
             throw new BusinessException("未知审核动作");
         }
         app.setReviewer(operator);
         app.setReviewedAt(LocalDateTime.now());
+        if (StringUtils.hasText(req.getReviewNote())) app.setReviewNote(req.getReviewNote().trim());
         baseMapper.updateById(app);
         return app;
     }

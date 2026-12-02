@@ -24,6 +24,9 @@ public class Redemption {
     private String contact;
     private String note;
     private String reviewer;
+    /** 审核说明/驳回原因 */
+    @TableField("review_note")
+    private String reviewNote;
     @TableField(value = "timeline_json", typeHandler = com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler.class)
     private List<TimelineEntry> timeline;
 

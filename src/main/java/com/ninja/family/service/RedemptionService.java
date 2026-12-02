@@ -4,7 +4,6 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.ninja.family.common.BusinessException;
 import com.ninja.family.common.PageResult;
 import com.ninja.family.dto.BizDtos;
 import com.ninja.family.entity.Member;
@@ -74,34 +73,47 @@ public class RedemptionService extends ServiceImpl<RedemptionMapper, Redemption>
 
     /** 成员提交兑换申请，带库存与积分校验 */
     @Transactional
-    public BizDtos.Result submit(String tenantId, BizDtos.RedeemReq req) {
+    public BizDtos.Result submit(String tenantId, String loginMemberId, BizDtos.RedeemReq req) {
+        // 兑换只能以登录人身份提交，避免前端伪造 memberId 替他人兑换
+        if (!StringUtils.hasText(loginMemberId)) return BizDtos.Result.of(false, "成员身份未登记，无法兑换");
+        if (StringUtils.hasText(req.getMemberId()) && !loginMemberId.equals(req.getMemberId())) {
+            return BizDtos.Result.of(false, "只能以本人身份兑换");
+        }
         RewardItem item = itemMapper.selectById(req.getItemId());
         if (item == null || !tenantId.equals(item.getTenantId())) return BizDtos.Result.of(false, "兑换商品不存在");
         if (!"on".equals(item.getStatus()) || item.getStock() == null || item.getStock() <= 0) {
             return BizDtos.Result.of(false, "商品已下架或库存不足");
         }
-        Member m = memberMapper.selectById(req.getMemberId());
+        Member m = memberMapper.selectById(loginMemberId);
         if (m == null || !tenantId.equals(m.getTenantId())) return BizDtos.Result.of(false, "成员身份未登记");
         if (m.getPoints() == null || m.getPoints() < item.getCost()) return BizDtos.Result.of(false, "可用积分不足");
 
-        String now = LocalDateTime.now().toString().substring(0, 16).replace('T', ' ');
+        // 提交即扣除：积分立即从可用积分扣减，审批/发放阶段不再产生冻结积分；驳回时直接返还
+        if (!pointService.deductForRedemption(tenantId, loginMemberId, item.getCost(),
+                "兑换扣减：" + item.getName() + "（审批通过后直接发放，驳回自动返还）", loginMemberId)) {
+            return BizDtos.Result.of(false, "可用积分不足，无法兑换");
+        }
+
+        // 申请时间与时间线首节点必须取同一时刻，否则页面会出现两个相差一分钟的「申请时间」
+        LocalDateTime appliedAt = LocalDateTime.now();
+        String now = appliedAt.toString().substring(0, 16).replace('T', ' ');
         Redemption order = new Redemption();
         order.setId(idGen.next("R", 4));
         order.setTenantId(tenantId);
-        order.setMemberId(req.getMemberId());
+        order.setMemberId(loginMemberId);
         order.setItemId(item.getId());
         order.setItemName(item.getName());
         order.setCost(item.getCost());
         order.setStatus("pending");
-        order.setApplied(LocalDateTime.now());
+        order.setApplied(appliedAt);
         order.setContact(req.getContact());
         order.setNote(req.getNote());
         order.setReviewer("");
         Redemption.TimelineEntry entry = new Redemption.TimelineEntry();
-        entry.setT(now); entry.setWho(m.getNameDisplay()); entry.setText("提交兑换申请");
+        entry.setT(now); entry.setWho(m.getNameDisplay()); entry.setText("提交兑换申请，扣除 " + item.getCost() + " 积分");
         order.setTimeline(new ArrayList<>(List.of(entry)));
         baseMapper.insert(order);
-        return BizDtos.Result.of(true, "兑换申请已提交，等待审核");
+        return BizDtos.Result.of(true, "兑换申请已提交，" + item.getCost() + " 积分已扣除，等待审核");
     }
 
     public PageResult<Redemption> page(String tenantId, String memberId, String status, String keyword, int page, int size) {
@@ -114,34 +126,36 @@ public class RedemptionService extends ServiceImpl<RedemptionMapper, Redemption>
         return PageResult.of(p.getRecords(), p.getTotal(), page, size);
     }
 
-    /** 审核状态机：pending->approved(冻结)/rejected；approved->fulfilled(扣冻结) */
+    /** 审核状态机：提交时已扣积分；pending->approved(待发放)/rejected(返还积分)；approved->fulfilled(仅发放商品) */
     @Transactional
-    public BizDtos.Result review(String tenantId, String id, String action, String operator) {
+    public BizDtos.Result review(String tenantId, String id, String action, String operator, String reviewNote) {
         Redemption order = baseMapper.selectById(id);
         if (order == null || !tenantId.equals(order.getTenantId())) return BizDtos.Result.of(false, "兑换单不存在");
         String now = LocalDateTime.now().toString().substring(0, 16).replace('T', ' ');
         if (order.getTimeline() == null) order.setTimeline(new ArrayList<>());
+        String note = StringUtils.hasText(reviewNote) ? reviewNote.trim() : "";
 
         if ("approve".equals(action)) {
             if (!"pending".equals(order.getStatus())) return BizDtos.Result.of(false, "仅待审核订单可通过");
-            if (!pointService.freeze(tenantId, order.getMemberId(), order.getCost())) {
-                return BizDtos.Result.of(false, "成员可用积分不足，无法冻结");
-            }
+            // 积分已在提交时扣除，此处只推进状态，不再改动积分
             order.setStatus("approved");
             order.setReviewer(operator);
-            addTimeline(order, now, "审核通过，冻结 " + order.getCost() + " 积分", operator);
+            addTimeline(order, now, "审核通过，待发放商品（积分已于申请时扣除）", operator);
         } else if ("reject".equals(action)) {
             if (!"pending".equals(order.getStatus())) return BizDtos.Result.of(false, "仅待审核订单可驳回");
+            if (!StringUtils.hasText(note)) return BizDtos.Result.of(false, "请填写驳回原因");
+            if (!pointService.refundForRedemption(tenantId, order.getMemberId(), order.getCost(),
+                    "兑换驳回返还：" + order.getItemName() + "（" + note + "）", operator)) {
+                return BizDtos.Result.of(false, "积分返还失败，请联系管理员");
+            }
             order.setStatus("rejected");
             order.setReviewer(operator);
-            addTimeline(order, now, "申请已驳回，积分未变动", operator);
+            order.setReviewNote(note);
+            addTimeline(order, now, "申请已驳回，" + order.getCost() + " 积分已返还。原因：" + note, operator);
         } else if ("fulfill".equals(action)) {
             if (!"approved".equals(order.getStatus())) return BizDtos.Result.of(false, "仅已通过订单可发放");
-            if (!pointService.releaseFrozen(tenantId, order.getMemberId(), order.getCost())) {
-                return BizDtos.Result.of(false, "冻结积分不足，无法发放");
-            }
             order.setStatus("fulfilled");
-            addTimeline(order, now, "已发放，冻结积分扣减完成", operator);
+            addTimeline(order, now, "已发放商品（积分已于申请时扣除）", operator);
             RewardItem item = itemMapper.selectById(order.getItemId());
             if (item != null && item.getStock() != null) {
                 item.setStock(item.getStock() - 1);

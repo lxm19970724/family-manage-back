@@ -15,7 +15,6 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -95,7 +94,7 @@ class PointApplyTest {
         when(memberMapper.selectById("M001")).thenReturn(m);
 
         BizDtos.PointApplyReviewReq req = new BizDtos.PointApplyReviewReq();
-        req.setAction("reject"); req.setOperator("族长");
+        req.setAction("reject"); req.setOperator("族长"); req.setReviewNote("重复申请");
         assertEquals("rejected", service.review("T001", "PA0001", req).getStatus());
         assertEquals(10, m.getPoints());
         verify(ledgerMapper, never()).insert(ArgumentCaptor.forClass(PointLedger.class).capture());

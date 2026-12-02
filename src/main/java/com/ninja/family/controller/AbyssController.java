@@ -64,7 +64,10 @@ public class AbyssController {
     @PostMapping("/abyss/teams/{teamId}/captain")
     public R<BizDtos.Result> setCaptain(@PathVariable String teamId, @RequestBody BizDtos.TeamCaptainReq req) {
         permissionService.require("abyss");
-        return R.ok(scheduleService.setCaptain(VisitorContext.tenantId(), teamId, req == null ? null : req.getMemberId()));
+        return R.ok(scheduleService.setCaptain(VisitorContext.tenantId(), teamId,
+                req == null ? null : req.getMemberId(),
+                req == null ? null : req.getNoticeTitle(),
+                req == null ? null : req.getNoticeContent()));
     }
 
     @GetMapping("/abyss/reports/latest")

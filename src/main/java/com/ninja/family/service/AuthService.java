@@ -34,6 +34,7 @@ public class AuthService {
     private final JwtUtil jwtUtil;
     private final SubscriptionGuard subscriptionGuard;
     private final PlatformAccountService platformAccountService;
+    private final RegionGuardService regionGuard;
 
     @Transactional
     public AuthDtos.LoginVO login(AuthDtos.LoginReq req) {
@@ -65,6 +66,15 @@ public class AuthService {
         subscriptionGuard.assertActive(u.getTenantId());
 
         Tenant tenant = tenantMapper.selectById(u.getTenantId());
+        // 家族所在地（飞线终点）：任意账号登录时按平台真值补齐本地快照。
+        // 不能只在分发账号 JIT 开通时同步——族长/成员用本地密码登录 equally 需要这个值。
+        if (tenant != null && !StringUtils.hasText(tenant.getRegistrationRegion())) {
+            String location = platformAccountService.lookupLocation(u.getTenantId());
+            if (StringUtils.hasText(location)) {
+                tenant.setRegistrationRegion(location);
+                tenantMapper.updateById(tenant);
+            }
+        }
         u.setLastLogin(LocalDateTime.now());
         userMapper.updateById(u);
 
@@ -85,11 +95,18 @@ public class AuthService {
         vo.setIdentity(identity);
         vo.setTenantId(u.getTenantId());
         vo.setMemberId(u.getMemberId());
+        Member meMember = u.getMemberId() == null ? null : memberMapper.selectById(u.getMemberId());
+        vo.setAvatar(meMember == null ? null : meMember.getAvatar());
         vo.setHomePath(AccessControl.homePath(u.getRole()));
         if (tenant != null) {
             vo.setPlan(tenant.getPlan());
             vo.setExpireAt(tenant.getExpireAt() == null ? null : tenant.getExpireAt().toString());
         }
+        // 地区强制录入状态：分发账号豁免，其余账号必须补齐省/市/区
+        RegionGuardService.RegionStatus region = regionGuard.status(u.getTenantId(), u.getAccount());
+        vo.setRegionCompleted(region.isRegionCompleted());
+        vo.setDistributedAccount(region.isDistributedAccount());
+        vo.setRegionRequired(region.isRegionRequired());
         log.info("登录成功 account={} tenant={} role={} via={}", u.getAccount(), u.getTenantId(), u.getRole(),
                 platformAuth ? "platform" : "local");
         return vo;
@@ -160,6 +177,10 @@ public class AuthService {
             if (StringUtils.hasText(pa.getAvatar())) {
                 tenant.setAvatar(pa.getAvatar());
             }
+            // 家族所在地（分发平台登记的省/市/区）：飞线终点；前端按名称匹配行政区取坐标
+            if (StringUtils.hasText(pa.getLocation())) {
+                tenant.setRegistrationRegion(pa.getLocation());
+            }
             tenant.setExpireAt(pa.getExpireAt() == null ? LocalDate.now().plusYears(1) : pa.getExpireAt());
             tenant.setCreatedAt(LocalDateTime.now());
             tenantMapper.insert(tenant);
@@ -178,6 +199,10 @@ public class AuthService {
             }
             if (!StringUtils.hasText(tenant.getShortName()) && StringUtils.hasText(pa.getFamilyCode())) {
                 tenant.setShortName(pa.getFamilyCode()); dirty = true;
+            }
+            // 登记地址只在本地为空时按平台真值补齐；避免覆盖已配置的值
+            if (!StringUtils.hasText(tenant.getRegistrationRegion()) && StringUtils.hasText(pa.getLocation())) {
+                tenant.setRegistrationRegion(pa.getLocation()); dirty = true;
             }
             if (dirty) tenantMapper.updateById(tenant);
         }

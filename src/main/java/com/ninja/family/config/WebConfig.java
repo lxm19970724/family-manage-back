@@ -31,12 +31,15 @@ public class WebConfig implements WebMvcConfigurer {
                 .excludePathPatterns("/api/auth/login", "/api/auth/health", "/api/region/tree", "/api/files/**");
     }
 
-    /** 本地上传文件（家族头像）通过 /api/files/** 对外提供读取 */
+    /** 本地上传文件（家族头像、申请附件）通过 /api/files/** 对外提供读取 */
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
-        Path root = Paths.get(uploadDir, "avatars").toAbsolutePath().normalize();
+        Path avatarRoot = Paths.get(uploadDir, "avatars").toAbsolutePath().normalize();
         registry.addResourceHandler("/api/files/avatars/**")
-                .addResourceLocations("file:" + root.toString() + "/");
+                .addResourceLocations("file:" + avatarRoot.toString() + "/");
+        Path applyRoot = Paths.get(uploadDir, "applications").toAbsolutePath().normalize();
+        registry.addResourceHandler("/api/files/applications/**")
+                .addResourceLocations("file:" + applyRoot.toString() + "/");
     }
 
     @Override

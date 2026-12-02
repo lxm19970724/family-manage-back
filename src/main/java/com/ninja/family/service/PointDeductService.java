@@ -7,10 +7,12 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ninja.family.common.BusinessException;
 import com.ninja.family.common.PageResult;
 import com.ninja.family.dto.BizDtos;
+import com.ninja.family.entity.FamilyUser;
 import com.ninja.family.entity.Member;
 import com.ninja.family.entity.PointDeductItem;
 import com.ninja.family.entity.PointDeduction;
 import com.ninja.family.entity.PointLedger;
+import com.ninja.family.mapper.FamilyUserMapper;
 import com.ninja.family.mapper.MemberMapper;
 import com.ninja.family.mapper.PointDeductItemMapper;
 import com.ninja.family.mapper.PointDeductionMapper;
@@ -21,7 +23,11 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * 减分项配置 + 管理员直接扣分 + 成员申诉 + 管理员审批申诉。
@@ -33,6 +39,8 @@ public class PointDeductService extends ServiceImpl<PointDeductionMapper, PointD
     private final PointDeductItemMapper itemMapper;
     private final MemberMapper memberMapper;
     private final PointLedgerMapper ledgerMapper;
+    private final FamilyUserMapper familyUserMapper;
+    private final PlatformAccountService platformAccountService;
     private final IdGenerator idGen;
 
     // ---------- 减分项配置（家族管理，需 rules 权限） ----------
@@ -121,7 +129,41 @@ public class PointDeductService extends ServiceImpl<PointDeductionMapper, PointD
         if (StringUtils.hasText(status) && !"all".equals(status)) qw.eq(PointDeduction::getStatus, status);
         qw.orderByDesc(PointDeduction::getCreatedAt);
         IPage<PointDeduction> p = baseMapper.selectPage(new Page<>(page, size), qw);
+        fillOperatorNames(tenantId, p.getRecords());
         return PageResult.of(p.getRecords(), p.getTotal(), page, size);
+    }
+
+    /** 登记人展示名：库里存账号/UID，按账号回填昵称到瞬态字段，前端不必再查成员列表。 */
+    private void fillOperatorNames(String tenantId, List<PointDeduction> records) {
+        if (records == null || records.isEmpty()) return;
+        Set<String> keys = new HashSet<>();
+        for (PointDeduction record : records) {
+            String op = record.getOperator();
+            if (StringUtils.hasText(op) && !"系统".equals(op) && !"system".equalsIgnoreCase(op)
+                    && !"管理端".equals(op)) keys.add(op.trim());
+        }
+        if (keys.isEmpty()) return;
+
+        Map<String, String> names = new HashMap<>(platformAccountService.findNamesByAccounts(keys));
+        for (FamilyUser user : familyUserMapper.selectList(Wrappers.lambdaQuery(FamilyUser.class)
+                .eq(FamilyUser::getTenantId, tenantId)
+                .in(FamilyUser::getAccount, keys))) {
+            if (StringUtils.hasText(user.getName())) names.putIfAbsent(user.getAccount(), user.getName());
+        }
+        for (Member member : memberMapper.selectList(Wrappers.lambdaQuery(Member.class)
+                .eq(Member::getTenantId, tenantId)
+                .and(w -> w.in(Member::getAccount, keys).or().in(Member::getId, keys)))) {
+            String display = StringUtils.hasText(member.getNameDisplay())
+                    ? member.getNameDisplay() : member.getName();
+            if (StringUtils.hasText(display)) {
+                names.putIfAbsent(member.getAccount(), display);
+                names.putIfAbsent(member.getId(), display);
+            }
+        }
+        for (PointDeduction record : records) {
+            String display = names.get(record.getOperator() == null ? null : record.getOperator().trim());
+            if (StringUtils.hasText(display)) record.setOperatorName(display);
+        }
     }
 
     // ---------- 成员申诉 ----------

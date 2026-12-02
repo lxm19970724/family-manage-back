@@ -24,9 +24,9 @@ public final class AccessControl {
     static {
         // 租户管理员：家族管理（成员建档 + 家族身份任命）
         ACCESS.put(ROLE_ADMIN, set(PAGE_LEADER_APPOINT));
-        ACCESS.put(ROLE_LEADER, set("dashboard", "members", "changes", "abyss", "records", "points", "rules", "rewards", "redemptions", "approvals", "content", "subscription", "settings", "audit", "mobile"));
-        ACCESS.put(ROLE_VICE, set("dashboard", "members", "changes", "abyss", "records", "points", "rules", "rewards", "redemptions", "approvals", "content", "subscription", "settings", "audit", "mobile"));
-        ACCESS.put(ROLE_ELDER, set("dashboard", "members", "changes", "abyss", "records", "points", "rules", "rewards", "redemptions", "approvals", "content", "mobile"));
+        ACCESS.put(ROLE_LEADER, set("dashboard", "members", "changes", "abyss", "records", "points", "rules", "rewards", "redemptions", "approvals", "content", "subscription", "settings", "audit", "my-profile", "mobile"));
+        ACCESS.put(ROLE_VICE, set("dashboard", "members", "changes", "abyss", "records", "points", "rules", "rewards", "redemptions", "approvals", "content", "subscription", "settings", "audit", "my-profile", "mobile"));
+        ACCESS.put(ROLE_ELDER, set("dashboard", "members", "changes", "abyss", "records", "points", "rules", "rewards", "redemptions", "approvals", "content", "my-profile", "mobile"));
         ACCESS.put(ROLE_MEMBER, set("my-overview", "my-records", "my-points", "my-shop", "my-requests", "my-notices", "my-moments", "my-profile", "my-team", "mobile"));
         ACCESS.put(ROLE_DEV, set("dev-overview", "dev-tenants", "dev-new", "dev-billing", "dev-accounts", "dev-log", "dev-settings"));
     }

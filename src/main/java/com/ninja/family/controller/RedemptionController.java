@@ -61,13 +61,13 @@ public class RedemptionController {
     @PostMapping("/redemptions/{id}/review")
     public R<BizDtos.Result> review(@PathVariable String id, @RequestBody BizDtos.ReviewReq req) {
         permissionService.require("redemptions");
-        return R.ok(redemptionService.review(VisitorContext.tenantId(), id, req.getAction(), req.getOperator()));
+        return R.ok(redemptionService.review(VisitorContext.tenantId(), id, req.getAction(), req.getOperator(), req.getReviewNote()));
     }
 
     @PostMapping("/redeem")
     public R<BizDtos.Result> submit(@RequestBody BizDtos.RedeemReq req) {
         permissionService.require("my-shop");
-        return R.ok(redemptionService.submit(VisitorContext.tenantId(), req));
+        return R.ok(redemptionService.submit(VisitorContext.tenantId(), VisitorContext.memberId(), req));
     }
 
     @GetMapping("/me/redemptions")

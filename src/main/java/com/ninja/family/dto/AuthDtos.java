@@ -25,9 +25,17 @@ public class AuthDtos {
         private String identity;
         private String tenantId;
         private String memberId;
+        /** 成员头像：preset:N 或 /api/files/avatars/...，空=默认渐变头像 */
+        private String avatar;
         private String homePath;
         private String plan;
         private String expireAt;
+        /** 省/市/区三级是否已录入完整 */
+        private Boolean regionCompleted;
+        /** 是否为分发平台账号（豁免地区强制录入） */
+        private Boolean distributedAccount;
+        /** 是否必须录入地区后才能使用系统（后端权威判定） */
+        private Boolean regionRequired;
     }
 
     @Data
@@ -41,5 +49,13 @@ public class AuthDtos {
         private String tenantId;
         private String memberId;
         private String status;
+        /** 成员头像：preset:N 或 /api/files/avatars/...，空=默认渐变头像 */
+        private String avatar;
+        /** 省/市/区三级是否已录入完整 */
+        private Boolean regionCompleted;
+        /** 是否为分发平台账号（豁免地区强制录入） */
+        private Boolean distributedAccount;
+        /** 是否必须录入地区后才能使用系统（后端权威判定） */
+        private Boolean regionRequired;
     }
 }

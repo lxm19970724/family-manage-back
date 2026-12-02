@@ -33,6 +33,9 @@ public class PointDeduction {
     private String status;
     /** 登记人 */
     private String operator;
+    /** 展示用：登记人昵称（service 按账号回填，不落库） */
+    @TableField(exist = false)
+    private String operatorName;
     @TableField("created_at")
     private LocalDateTime createdAt;
     /** 申诉理由 */

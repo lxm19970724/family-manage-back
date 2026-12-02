@@ -1,8 +1,5 @@
 package com.ninja.family.config;
 
-import com.baomidou.mybatisplus.core.toolkit.Wrappers;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ninja.family.entity.*;
 import com.ninja.family.mapper.*;
 import com.ninja.family.service.PasswordHasher;
@@ -14,7 +11,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.io.InputStream;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
@@ -40,7 +36,6 @@ public class DataSeeder implements ApplicationRunner {
     private final AnnouncementMapper announcementMapper;
     private final MomentMapper momentMapper;
     private final PasswordHasher hasher;
-    private final ObjectMapper om = new ObjectMapper();
 
     @Override
     @Transactional

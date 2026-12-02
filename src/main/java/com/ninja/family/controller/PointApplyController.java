@@ -1,5 +1,6 @@
 package com.ninja.family.controller;
 
+import com.ninja.family.common.BusinessException;
 import com.ninja.family.common.PageResult;
 import com.ninja.family.common.R;
 import com.ninja.family.dto.BizDtos;
@@ -9,9 +10,19 @@ import com.ninja.family.security.VisitorContext;
 import com.ninja.family.service.PermissionService;
 import com.ninja.family.service.PointApplyService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 /** 加分项配置 + 加分申请。管理端接口挂 points 权限，成员端接口仅操作本人申请。 */
 @RestController
@@ -20,6 +31,12 @@ import java.util.List;
 public class PointApplyController {
     private final PointApplyService pointApplyService;
     private final PermissionService permissionService;
+
+    @Value("${family.upload-dir:./uploads}")
+    private String uploadDir;
+
+    private static final Set<String> ALLOWED_IMAGE_EXT = Set.of("jpg", "jpeg", "png", "gif", "webp");
+    private static final long MAX_IMAGE_SIZE = 2L * 1024 * 1024;
 
     // ---- 加分项配置（家族管理，位于积分规则页，需 rules 权限） ----
 
@@ -53,6 +70,30 @@ public class PointApplyController {
     @GetMapping("/me/point-apply-items")
     public R<List<PointApplyItem>> myItems() {
         return R.ok(pointApplyService.items(VisitorContext.tenantId(), true));
+    }
+
+    /** 上传加分申请凭证图片：已登录成员可用，返回可访问 URL（提交时随 attachments 一起保存） */
+    @PostMapping("/me/point-applications/images")
+    public R<Map<String, String>> uploadImage(@RequestParam("file") MultipartFile file) {
+        if (file == null || file.isEmpty()) throw new BusinessException(4000, 400, "请选择图片文件");
+        if (file.getSize() > MAX_IMAGE_SIZE) throw new BusinessException(4000, 400, "图片不能超过 2MB");
+        String original = file.getOriginalFilename() == null ? "" : file.getOriginalFilename();
+        int dot = original.lastIndexOf('.');
+        String ext = dot >= 0 ? original.substring(dot + 1).toLowerCase(Locale.ROOT) : "";
+        if (!ALLOWED_IMAGE_EXT.contains(ext)) throw new BusinessException(4000, 400, "仅支持 jpg/png/gif/webp 图片");
+        try {
+            Path dir = Paths.get(uploadDir, "applications").toAbsolutePath().normalize();
+            Files.createDirectories(dir);
+            String name = "apply_" + UUID.randomUUID().toString().replace("-", "") + "." + ext;
+            Path target = dir.resolve(name).normalize();
+            if (!target.startsWith(dir)) throw new BusinessException(4000, 400, "非法文件路径");
+            file.transferTo(target.toFile());
+            return R.ok(Map.of("url", "/api/files/applications/" + name));
+        } catch (BusinessException e) {
+            throw e;
+        } catch (IOException e) {
+            return R.fail(5000, "图片上传失败：" + e.getMessage());
+        }
     }
 
     @PostMapping("/me/point-applications")

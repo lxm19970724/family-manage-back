@@ -26,7 +26,9 @@ CREATE TABLE IF NOT EXISTS t_member (
   points INT DEFAULT 0, frozen INT DEFAULT 0, status VARCHAR(16),
   join_date DATE, last_active VARCHAR(32), team VARCHAR(32), captain TINYINT DEFAULT 0,
   province VARCHAR(32), city VARCHAR(32), district VARCHAR(32),
+  region_code VARCHAR(6) COMMENT '所在区县6位码，用于地区下钻聚合',
   account_status VARCHAR(16), last_login VARCHAR(32), challenge_count INT DEFAULT 0,
+  avatar VARCHAR(512) COMMENT '成员头像：preset:N 默认预设 或 /api/files/avatars/... 上传图片',
   source_json JSON,
   PRIMARY KEY (id), KEY idx_member_tenant (tenant_id), UNIQUE KEY uk_member_tenant_account (tenant_id, account)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='家族成员';
@@ -36,6 +38,28 @@ CREATE TABLE IF NOT EXISTS t_tenant_config (
   titles_json JSON, teams_json JSON, point_roles_json JSON, distributed_accounts_json JSON,
   PRIMARY KEY (id), KEY idx_cfg_tenant (tenant_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='家族级配置（称号/队伍/权限）';
+
+-- 行政区元数据：轻量、全量可缓存，支撑省/市/区三级下钻
+CREATE TABLE IF NOT EXISTS t_geo_region (
+  adcode VARCHAR(6) NOT NULL COMMENT '6位行政区划码',
+  parent_adcode VARCHAR(6) NOT NULL COMMENT '父级adcode，国家级为100000',
+  level TINYINT NOT NULL COMMENT '1省 2市 3区县',
+  name VARCHAR(64) NOT NULL,
+  short_name VARCHAR(64),
+  center JSON COMMENT '[lng,lat] 标注点',
+  centroid JSON COMMENT '[lng,lat] 几何中心',
+  enabled TINYINT NOT NULL DEFAULT 1,
+  PRIMARY KEY (adcode), KEY idx_geo_parent (parent_adcode), KEY idx_geo_level (level)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='全国行政区元数据（GeoJSON 下钻用）';
+
+-- 行政区几何：按 adcode 存本级下级要素切片，按需读取
+CREATE TABLE IF NOT EXISTS t_geo_geometry (
+  adcode VARCHAR(6) NOT NULL,
+  name VARCHAR(64),
+  geojson JSON NOT NULL COMMENT 'FeatureCollection 切片',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (adcode)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='行政区 GeoJSON 边界切片';
 
 CREATE TABLE IF NOT EXISTS t_change_record (
   id VARCHAR(64) NOT NULL, tenant_id VARCHAR(64) NOT NULL, time DATETIME,
@@ -71,7 +95,9 @@ CREATE TABLE IF NOT EXISTS t_point_rule (
 CREATE TABLE IF NOT EXISTS t_point_ledger (
   id VARCHAR(64) NOT NULL, tenant_id VARCHAR(64) NOT NULL, member_id VARCHAR(64), time DATETIME,
   amount INT, type VARCHAR(16), reason VARCHAR(255), operator VARCHAR(64),
-  PRIMARY KEY (id), KEY idx_ledger_tenant_time (tenant_id, time), KEY idx_ledger_member (member_id)
+  auto_key VARCHAR(128), auto_scope VARCHAR(64),
+  PRIMARY KEY (id), KEY idx_ledger_tenant_time (tenant_id, time), KEY idx_ledger_member (member_id),
+  KEY idx_ledger_auto_scope (tenant_id, auto_scope)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='积分流水';
 
 CREATE TABLE IF NOT EXISTS t_point_apply_item (
@@ -82,7 +108,7 @@ CREATE TABLE IF NOT EXISTS t_point_apply_item (
 
 CREATE TABLE IF NOT EXISTS t_point_application (
   id VARCHAR(64) NOT NULL, tenant_id VARCHAR(64) NOT NULL, member_id VARCHAR(64), item_id VARCHAR(64),
-  item_name VARCHAR(128), points INT, reason VARCHAR(255), status VARCHAR(16),
+  item_name VARCHAR(128), points INT, reason VARCHAR(255), attachments TEXT, status VARCHAR(16),
   applied_at DATETIME, reviewer VARCHAR(64), reviewed_at DATETIME,
   PRIMARY KEY (id), KEY idx_pa_tenant_status (tenant_id, status), KEY idx_pa_member (member_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='成员加分申请';
@@ -116,7 +142,8 @@ CREATE TABLE IF NOT EXISTS t_redemption (
 CREATE TABLE IF NOT EXISTS t_announcement (
   id VARCHAR(64) NOT NULL, tenant_id VARCHAR(64) NOT NULL, kind VARCHAR(16), title VARCHAR(128), content TEXT,
   image VARCHAR(255), pinned TINYINT DEFAULT 0, status VARCHAR(16), published_at DATETIME, publisher VARCHAR(64), auto TINYINT DEFAULT 0, tag VARCHAR(32),
-  PRIMARY KEY (id), KEY idx_ann_tenant (tenant_id)
+  team_id VARCHAR(64) COMMENT '可见队伍ID（空=全家族）',
+  PRIMARY KEY (id), KEY idx_ann_tenant (tenant_id), KEY idx_ann_team (team_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='公告与通知';
 
 CREATE TABLE IF NOT EXISTS t_moment (

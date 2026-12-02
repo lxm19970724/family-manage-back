@@ -22,4 +22,7 @@ public class Announcement {
     private String publisher;
     private Boolean auto;
     private String tag;
+    /** 可见队伍ID：空=全家族可见；非空=仅该队成员与管理端可见（深渊队长变动公告） */
+    @TableField("team_id")
+    private String teamId;
 }

@@ -3,17 +3,19 @@ package com.ninja.family.service;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.ninja.family.common.BusinessException;
 import com.ninja.family.dto.BizDtos;
+import com.ninja.family.entity.Announcement;
 import com.ninja.family.entity.Member;
 import com.ninja.family.entity.TenantConfig;
+import com.ninja.family.mapper.AnnouncementMapper;
 import com.ninja.family.mapper.MemberMapper;
 import com.ninja.family.mapper.TenantConfigMapper;
-import com.ninja.family.security.AccessControl;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -31,6 +33,7 @@ public class AbyssScheduleService {
 
     private final TenantConfigMapper configMapper;
     private final MemberMapper memberMapper;
+    private final AnnouncementMapper announcementMapper;
     private final IdGenerator idGen;
 
     /** 管理端：队伍列表（带成员、队长、出勤） */
@@ -142,11 +145,22 @@ public class AbyssScheduleService {
         return BizDtos.Result.of(true, "已分配 " + ids.size() + " 人到队伍");
     }
 
-    /** 设置队长：目标必须在本队且在职；同队其他队长标记自动清除 */
+    /** 兼容旧调用：不传自定义文案，走后端默认公告 */
     @Transactional
     public BizDtos.Result setCaptain(String tenantId, String teamId, String memberId) {
+        return setCaptain(tenantId, teamId, memberId, null, null);
+    }
+
+    /**
+     * 设置队长：目标必须在本队且在职；同队其他队长标记自动清除。
+     * 队长真实发生变动时，自动发布一条「仅本队可见」的公告（文案由前端预填、家族管理可修改）。
+     */
+    @Transactional
+    public BizDtos.Result setCaptain(String tenantId, String teamId, String memberId,
+                                     String noticeTitle, String noticeContent) {
         TenantConfig cfg = config(tenantId);
-        if (findTeam(cfg, teamId) == null) return BizDtos.Result.of(false, "队伍不存在");
+        TenantConfig.Team team = findTeam(cfg, teamId);
+        if (team == null) return BizDtos.Result.of(false, "队伍不存在");
         if (!StringUtils.hasText(memberId)) return BizDtos.Result.of(false, "请选择队长");
         Member target = memberMapper.selectById(memberId);
         if (target == null || !tenantId.equals(target.getTenantId()) || !isActive(target)) {
@@ -155,16 +169,62 @@ public class AbyssScheduleService {
         if (!teamId.equals(target.getTeam())) {
             return BizDtos.Result.of(false, "队长必须先在队伍成员列表中");
         }
+        List<Member> teamMembers = memberMapper.selectList(Wrappers.lambdaQuery(Member.class)
+                .eq(Member::getTenantId, tenantId).eq(Member::getTeam, teamId));
+        Member oldCaptain = teamMembers.stream().filter(m -> Boolean.TRUE.equals(m.getCaptain())).findFirst().orElse(null);
         // 清掉本队所有队长标记
-        for (Member m : memberMapper.selectList(Wrappers.lambdaQuery(Member.class)
-                .eq(Member::getTenantId, tenantId).eq(Member::getTeam, teamId))) {
+        for (Member m : teamMembers) {
             boolean captain = memberId.equals(m.getId());
             if (Boolean.TRUE.equals(m.getCaptain()) != captain) {
                 m.setCaptain(captain);
                 memberMapper.updateById(m);
             }
         }
-        return BizDtos.Result.of(true, "队长已更新");
+        // 真正换人才发公告（首次设置也发；重复点同一人保持幂等、不刷屏）
+        boolean changed = oldCaptain == null || !memberId.equals(oldCaptain.getId());
+        if (changed) {
+            publishCaptainChangeNotice(tenantId, team, oldCaptain, target, noticeTitle, noticeContent);
+        }
+        return BizDtos.Result.of(true, changed ? "队长已更新，已发布队内公告" : "队长未变动");
+    }
+
+    /** 默认公告文案：{队名}队长本周暂时调整为“{新队长}”，由“{新队长}”建深渊队伍，望周知。 */
+    static String defaultNoticeContent(String teamName, String newCaptainName) {
+        return teamName + "队长本周暂时调整为“" + newCaptainName + "”，由“" + newCaptainName + "”建深渊队伍，望周知。";
+    }
+
+    private void publishCaptainChangeNotice(String tenantId, TenantConfig.Team team,
+                                            Member oldCaptain, Member newCaptain,
+                                            String noticeTitle, String noticeContent) {
+        String newName = displayName(newCaptain);
+        String oldName = oldCaptain == null ? "暂未设置" : displayName(oldCaptain);
+        String content = StringUtils.hasText(noticeContent) ? noticeContent.trim()
+                : defaultNoticeContent(team.getName(), newName);
+        String title = StringUtils.hasText(noticeTitle) ? noticeTitle.trim()
+                : team.getName() + "队长变动通知";
+        // 默认文案之外补一句原队长信息，便于队员知晓交接（管理员自定义文案时不追加）
+        if (!StringUtils.hasText(noticeContent)) {
+            content = content + "（原队长：" + oldName + "）";
+        }
+        Announcement a = new Announcement();
+        a.setId(idGen.next("A"));
+        a.setTenantId(tenantId);
+        a.setKind("通知");
+        a.setTitle(title);
+        a.setContent(content);
+        a.setPinned(false);
+        a.setStatus("published");
+        a.setPublishedAt(LocalDateTime.now());
+        a.setPublisher("系统");
+        a.setAuto(true);
+        a.setTag("深渊排班");
+        a.setTeamId(team.getId()); // 仅本队成员 + 管理端可见
+        announcementMapper.insert(a);
+    }
+
+    private static String displayName(Member m) {
+        return StringUtils.hasText(m.getNameDisplay()) ? m.getNameDisplay()
+                : (StringUtils.hasText(m.getName()) ? m.getName() : m.getAccount());
     }
 
     // ---------------- 内部方法 ----------------

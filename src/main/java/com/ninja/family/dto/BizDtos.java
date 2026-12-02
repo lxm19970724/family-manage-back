@@ -130,6 +130,7 @@ public class BizDtos {
     public static class ReviewReq {
         private String action;
         private String operator;
+        private String reviewNote; // 审核说明/驳回原因
     }
 
     @Data
@@ -138,6 +139,8 @@ public class BizDtos {
         private String content;
         private Boolean pinned;
         private String kind;
+        /** 可见队伍ID：空=全家族；非空=仅该队成员与管理端可见 */
+        private String teamId;
     }
 
     @Data
@@ -165,6 +168,14 @@ public class BizDtos {
         private String province;
         private String city;
         private String district;
+        /** 地区选择器（入库行政区元数据）直接给出的 6 位 adcode；为空时回退按文本解析 */
+        private String regionCode;
+    }
+
+    @Data
+    public static class AvatarReq {
+        /** 空字符串 = 恢复默认头像；preset:N = 内置预设；/api/files/avatars/... = 上传图片 */
+        private String avatar;
     }
 
     @Data
@@ -216,6 +227,8 @@ public class BizDtos {
     public static class PointApplyReq {
         private String itemId;
         private String reason;
+        /** 附件图片 URL（最多 3 张，来自 /me/point-applications/images 上传） */
+        private java.util.List<String> attachments;
     }
 
     /** 管理端审核加分申请 */
@@ -223,6 +236,7 @@ public class BizDtos {
     public static class PointApplyReviewReq {
         private String action;   // approve / reject
         private String operator;
+        private String reviewNote; // 审核说明/驳回原因
     }
 
     /** 管理端新增/编辑减分项 */
@@ -258,6 +272,21 @@ public class BizDtos {
         private String operator;
     }
 
+    /** 成员对「管理员手动减分」流水发起申诉 */
+    @Data
+    public static class LedgerAppealReq {
+        private String reason;
+        private List<String> attachments;
+    }
+
+    /** 管理员审核手动减分流水的申诉 */
+    @Data
+    public static class LedgerAppealReviewReq {
+        private String action;   // approve=返还积分 / reject=维持扣分
+        private String note;
+        private String operator;
+    }
+
     /** 深渊排班：新增/编辑队伍 */
     @Data
     public static class TeamReq {
@@ -275,5 +304,8 @@ public class BizDtos {
     @Data
     public static class TeamCaptainReq {
         private String memberId;
+        /** 队长变动公告：前端预填默认文案、家族管理可修改；为空则用后端默认文案 */
+        private String noticeTitle;
+        private String noticeContent;
     }
 }

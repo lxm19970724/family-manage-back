@@ -28,7 +28,7 @@ class AbyssScheduleTest {
     void setUp() {
         configMapper = mock(TenantConfigMapper.class);
         memberMapper = mock(MemberMapper.class);
-        service = new AbyssScheduleService(configMapper, memberMapper, new IdGenerator());
+        service = new AbyssScheduleService(configMapper, memberMapper, mock(com.ninja.family.mapper.AnnouncementMapper.class), new IdGenerator());
     }
 
     private TenantConfig cfg(int teamCount) {

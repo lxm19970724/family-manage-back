@@ -3,9 +3,11 @@ package com.ninja.family.controller;
 import com.ninja.family.common.R;
 import com.ninja.family.dto.AuthDtos;
 import com.ninja.family.entity.FamilyUser;
+import com.ninja.family.entity.Member;
 import com.ninja.family.security.TokenUtil;
 import com.ninja.family.security.VisitorContext;
 import com.ninja.family.service.AuthService;
+import com.ninja.family.service.RegionGuardService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -17,6 +19,7 @@ import org.springframework.web.bind.annotation.*;
 public class AuthController {
     private final AuthService authService;
     private final TokenUtil tokenUtil;
+    private final RegionGuardService regionGuard;
 
     @PostMapping("/login")
     public R<AuthDtos.LoginVO> login(@Valid @RequestBody AuthDtos.LoginReq req) {
@@ -36,11 +39,18 @@ public class AuthController {
             vo.setTenantId(u.getTenantId());
             vo.setMemberId(u.getMemberId());
             vo.setStatus(u.getStatus());
+            Member member = regionGuard.findMember(u.getTenantId(), u.getAccount(), u.getMemberId());
+            vo.setAvatar(member == null ? null : member.getAvatar());
         } else {
             vo.setAccount(VisitorContext.account());
             vo.setRole(VisitorContext.role());
             vo.setTenantId(VisitorContext.tenantId());
         }
+        RegionGuardService.RegionStatus region = regionGuard.status(
+                u != null ? u.getTenantId() : VisitorContext.tenantId(), VisitorContext.account());
+        vo.setRegionCompleted(region.isRegionCompleted());
+        vo.setDistributedAccount(region.isDistributedAccount());
+        vo.setRegionRequired(region.isRegionRequired());
         return R.ok(vo);
     }
 

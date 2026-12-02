@@ -4,7 +4,10 @@ import com.ninja.family.common.PageResult;
 import com.ninja.family.common.R;
 import com.ninja.family.dto.BizDtos;
 import com.ninja.family.entity.Announcement;
+import com.ninja.family.entity.Member;
 import com.ninja.family.entity.Moment;
+import com.ninja.family.mapper.MemberMapper;
+import com.ninja.family.security.AccessControl;
 import com.ninja.family.security.VisitorContext;
 import com.ninja.family.service.ContentService;
 import com.ninja.family.service.PermissionService;
@@ -19,13 +22,23 @@ import java.util.Map;
 public class ContentController {
     private final ContentService contentService;
     private final PermissionService permissionService;
+    private final MemberMapper memberMapper;
 
     @GetMapping("/announcements")
     public R<PageResult<Announcement>> announcements(@RequestParam(required = false) String status,
                                                      @RequestParam(required = false) String kind,
                                                      @RequestParam(defaultValue = "1") int page,
                                                      @RequestParam(defaultValue = "20") int size) {
-        return R.ok(contentService.announcements(VisitorContext.tenantId(), status, kind, page, size));
+        // 家族管理角色看全部；普通成员只看「全家族 + 本队」公告
+        String role = VisitorContext.role();
+        boolean manager = AccessControl.ROLE_LEADER.equals(role) || AccessControl.ROLE_VICE.equals(role)
+                || AccessControl.ROLE_ELDER.equals(role);
+        String myTeamId = null;
+        if (!manager) {
+            Member me = VisitorContext.current() == null ? null : memberMapper.selectById(VisitorContext.current().getMemberId());
+            myTeamId = me == null ? "" : me.getTeam(); // 无队伍成员只看全家族公告
+        }
+        return R.ok(contentService.announcements(VisitorContext.tenantId(), status, kind, page, size, myTeamId));
     }
 
     @PostMapping("/announcements")

@@ -17,7 +17,6 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.List;
 
 @Service
 @RequiredArgsConstructor
@@ -25,10 +24,20 @@ public class ContentService extends ServiceImpl<AnnouncementMapper, Announcement
     private final MomentMapper momentMapper;
     private final IdGenerator idGen;
 
-    public PageResult<Announcement> announcements(String tenantId, String status, String kind, int page, int size) {
+    /**
+     * 公告列表：全家族公告（team_id 为空）人人可见；队伍专属公告仅该队成员与管理端可见。
+     * @param myTeamId 当前成员所属队伍ID；管理端传 null 表示看全部
+     */
+    public PageResult<Announcement> announcements(String tenantId, String status, String kind,
+                                                  int page, int size, String myTeamId) {
         var qw = Wrappers.lambdaQuery(Announcement.class).eq(Announcement::getTenantId, tenantId);
         if (StringUtils.hasText(status) && !"all".equals(status)) qw.eq(Announcement::getStatus, status);
         if (StringUtils.hasText(kind) && !"all".equals(kind)) qw.eq(Announcement::getKind, kind);
+        // 非管理端：只取「全家族 或 本队」公告，避免跨队信息泄露
+        if (myTeamId != null) {
+            qw.and(w -> w.isNull(Announcement::getTeamId)
+                    .or().eq(Announcement::getTeamId, myTeamId));
+        }
         qw.orderByDesc(Announcement::getPinned).orderByDesc(Announcement::getPublishedAt);
         IPage<Announcement> p = baseMapper.selectPage(new Page<>(page, size), qw);
         return PageResult.of(p.getRecords(), p.getTotal(), page, size);
@@ -46,6 +55,7 @@ public class ContentService extends ServiceImpl<AnnouncementMapper, Announcement
         a.setStatus("published");
         a.setPublishedAt(LocalDateTime.now());
         a.setPublisher(publisher);
+        a.setTeamId(StringUtils.hasText(req.getTeamId()) ? req.getTeamId().trim() : null);
         baseMapper.insert(a);
         return a;
     }

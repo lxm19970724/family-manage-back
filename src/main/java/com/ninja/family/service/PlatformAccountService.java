@@ -84,6 +84,8 @@ public class PlatformAccountService {
         private String avatar;
         /** 家族编号：分发平台新增租户时录入，登录时作为本地 shortName 快照 */
         private String familyCode;
+        /** 家族所在地（省/市/区）：飞线终点，登录时同步到本地 registrationRegion */
+        private String location;
         private LocalDate expireAt;
         private String tenantStatus;
         private boolean expired;
@@ -115,17 +117,19 @@ public class PlatformAccountService {
         admin.setAccount(String.valueOf(row.get("account")));
         admin.setName(String.valueOf(row.get("name")));
 
-        // family_code 列由分发平台 V2 迁移新增；老库暂未升级时容错，避免登录失败
-        boolean hasFamilyCode;
-        try {
-            hasFamilyCode = !jdbcTemplate.queryForList(
-                    "SELECT family_code FROM " + platformSchema + ".tenant WHERE id = ?", admin.getTenantId()).isEmpty();
-        } catch (Exception ignore) {
-            hasFamilyCode = false;
+        // family_code / location 列为分发平台迭代新增；老库暂未升级时逐列探测容错，避免登录失败
+        List<String> tenantCols = new java.util.ArrayList<>(List.of("expire_at", "status", "avatar"));
+        for (String col : List.of("family_code", "location")) {
+            try {
+                jdbcTemplate.queryForList(
+                        "SELECT " + col + " FROM " + platformSchema + ".tenant WHERE id = ?", admin.getTenantId());
+                tenantCols.add(col);
+            } catch (Exception ignore) {
+                // 老库无此列，跳过
+            }
         }
-        String tenantCols = hasFamilyCode ? "expire_at, status, avatar, family_code" : "expire_at, status, avatar";
         List<Map<String, Object>> tenants = jdbcTemplate.queryForList(
-                "SELECT " + tenantCols + " FROM " + platformSchema + ".tenant WHERE id = ?", admin.getTenantId());
+                "SELECT " + String.join(", ", tenantCols) + " FROM " + platformSchema + ".tenant WHERE id = ?", admin.getTenantId());
         if (!tenants.isEmpty()) {
             Map<String, Object> t = tenants.get(0);
             Object exp = t.get("expire_at");
@@ -136,6 +140,10 @@ public class PlatformAccountService {
             if (avatar != null) admin.setAvatar(String.valueOf(avatar));
             Object familyCode = t.get("family_code");
             if (familyCode != null) admin.setFamilyCode(String.valueOf(familyCode));
+            Object location = t.get("location");
+            if (location != null && !String.valueOf(location).isBlank()) {
+                admin.setLocation(String.valueOf(location).trim());
+            }
         }
         boolean statusBad = admin.getTenantStatus() != null
                 && !"active".equals(admin.getTenantStatus());
@@ -170,6 +178,27 @@ public class PlatformAccountService {
             // 平台库不可达时按到期处理，避免绕过订阅校验；同时留日志便于排障
             log.warn("订阅实时复核失败，按到期拒绝 tenantId={} err={}", tenantId, e.getMessage());
             return true;
+        }
+    }
+
+    /**
+     * 只读取服务平台登记的家族所在地（省/市/区），不校验密码。
+     * 用于任意账号（含本地密码的族长/成员）登录时补齐本地 registrationRegion 快照，
+     * 保证飞线终点不依赖「必须用分发账号登录」这一前提。
+     * 平台不可达或老库无 location 列时返回 null，不影响登录。
+     */
+    public String lookupLocation(String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) return null;
+        try {
+            List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                    "SELECT location FROM " + platformSchema + ".tenant WHERE id = ?", tenantId);
+            if (rows.isEmpty()) return null;
+            Object location = rows.get(0).get("location");
+            if (location == null || String.valueOf(location).isBlank()) return null;
+            return String.valueOf(location).trim();
+        } catch (Exception e) {
+            log.debug("读取平台所在地失败（老库无列或平台不可达）tenantId={} err={}", tenantId, e.getMessage());
+            return null;
         }
     }
 }

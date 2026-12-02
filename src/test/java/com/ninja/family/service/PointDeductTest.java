@@ -6,6 +6,7 @@ import com.ninja.family.entity.Member;
 import com.ninja.family.entity.PointDeductItem;
 import com.ninja.family.entity.PointDeduction;
 import com.ninja.family.entity.PointLedger;
+import com.ninja.family.mapper.FamilyUserMapper;
 import com.ninja.family.mapper.MemberMapper;
 import com.ninja.family.mapper.PointDeductItemMapper;
 import com.ninja.family.mapper.PointDeductionMapper;
@@ -34,7 +35,8 @@ class PointDeductTest {
         recordMapper = mock(PointDeductionMapper.class);
         memberMapper = mock(MemberMapper.class);
         ledgerMapper = mock(PointLedgerMapper.class);
-        service = new PointDeductService(itemMapper, memberMapper, ledgerMapper, new IdGenerator());
+        service = new PointDeductService(itemMapper, memberMapper, ledgerMapper,
+                mock(FamilyUserMapper.class), mock(PlatformAccountService.class), new IdGenerator());
         ReflectionTestUtils.setField(service, "baseMapper", recordMapper);
     }
 

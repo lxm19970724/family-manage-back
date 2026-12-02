@@ -53,6 +53,37 @@ public class PointController {
         return R.ok(pointService.ledger(VisitorContext.tenantId(), keyword, page, size));
     }
 
+    /** 成员本人积分流水：无需 points 权限，仅返回登录人的记录 */
+    @GetMapping("/me/point-ledger")
+    public R<PageResult<PointLedger>> myLedger(@RequestParam(required = false) String keyword,
+                                               @RequestParam(defaultValue = "1") int page,
+                                               @RequestParam(defaultValue = "50") int size) {
+        String memberId = VisitorContext.current() == null ? null : VisitorContext.current().getMemberId();
+        return R.ok(pointService.ledger(VisitorContext.tenantId(), memberId, keyword, page, size));
+    }
+
+    /** 成员本人对手动减分流水发起申诉（理由 + 凭证图片） */
+    @PostMapping("/me/point-ledger/{ledgerId}/appeal")
+    public R<PointLedger> appeal(@PathVariable String ledgerId, @RequestBody BizDtos.LedgerAppealReq req) {
+        String memberId = VisitorContext.current() == null ? null : VisitorContext.current().getMemberId();
+        return R.ok(pointService.appeal(VisitorContext.tenantId(), memberId, ledgerId, req));
+    }
+
+    /** 管理端：手动减分流水申诉列表 */
+    @GetMapping("/point-ledger/appeals")
+    public R<List<PointLedger>> appeals(@RequestParam(defaultValue = "appealed") String status) {
+        permissionService.require("points");
+        return R.ok(pointService.appeals(VisitorContext.tenantId(), status));
+    }
+
+    /** 管理端：审核手动减分流水的申诉 */
+    @PostMapping("/point-ledger/appeals/{ledgerId}/review")
+    public R<PointLedger> reviewAppeal(@PathVariable String ledgerId,
+                                       @RequestBody BizDtos.LedgerAppealReviewReq req) {
+        permissionService.require("points");
+        return R.ok(pointService.reviewAppeal(VisitorContext.tenantId(), ledgerId, req));
+    }
+
     @PostMapping("/points/adjust")
     public R<Map<String, Integer>> adjust(@RequestBody BizDtos.AdjustPointsReq req) {
         permissionService.require("points");

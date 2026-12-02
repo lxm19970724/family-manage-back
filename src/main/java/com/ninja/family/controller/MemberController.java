@@ -6,11 +6,13 @@ import com.ninja.family.dto.BizDtos;
 import com.ninja.family.entity.Member;
 import com.ninja.family.security.AccessControl;
 import com.ninja.family.security.VisitorContext;
+import com.ninja.family.service.AbyssService;
 import com.ninja.family.service.MemberService;
 import com.ninja.family.service.PermissionService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -19,6 +21,7 @@ import java.util.Map;
 public class MemberController {
     private final MemberService memberService;
     private final PermissionService permissionService;
+    private final AbyssService abyssService;
 
     @GetMapping("/members")
     public R<PageResult<Member>> page(@RequestParam(required = false) String q,
@@ -36,6 +39,13 @@ public class MemberController {
     public R<Map<String, Object>> roleLimits() {
         permissionService.require("members");
         return R.ok(memberService.roleLimitStatus(VisitorContext.tenantId()));
+    }
+
+    /** 成员管理页出勤预警：按请假自动扣分规则口径统计本月请假次数（未参与 / 混三） */
+    @GetMapping("/members/attendance-warnings")
+    public R<List<AbyssService.AttendanceWarning>> attendanceWarnings() {
+        permissionService.require("members");
+        return R.ok(abyssService.attendanceWarnings(VisitorContext.tenantId()));
     }
 
     @GetMapping("/members/{memberId}")
