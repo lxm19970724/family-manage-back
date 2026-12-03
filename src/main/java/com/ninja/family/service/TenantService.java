@@ -8,16 +8,19 @@ import com.ninja.family.entity.ChangeRecord;
 import com.ninja.family.entity.FamilyUser;
 import com.ninja.family.entity.ImportRecord;
 import com.ninja.family.entity.Member;
+import com.ninja.family.entity.PointRule;
 import com.ninja.family.entity.Tenant;
 import com.ninja.family.entity.TenantConfig;
 import com.ninja.family.mapper.*;
 import com.ninja.family.security.AccessControl;
+import com.ninja.family.security.VisitorContext;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.*;
 
 @Service
@@ -30,6 +33,7 @@ public class TenantService {
     private final ImportRecordMapper importMapper;
     private final AuditRecordMapper auditMapper;
     private final FamilyUserMapper userMapper;
+    private final PointRuleMapper ruleMapper;
     private final PlatformAccountService platformAccountService;
 
     public Tenant get(String tenantId) {
@@ -111,6 +115,8 @@ public class TenantService {
             c.setPointRoles(new ArrayList<>());
             c.setDistributedAccounts(new ArrayList<>());
         }
+        if (c.getThresholds() == null) c.setThresholds(new TenantConfig.Thresholds());
+        c.getThresholds().filled();
         return c;
     }
 
@@ -132,6 +138,85 @@ public class TenantService {
         c.setDistributedAccounts(req.getDistributedAccounts() == null ? List.of() : req.getDistributedAccounts());
         if (c.getId() == null) configMapper.insert(c); else configMapper.updateById(c);
         return c;
+    }
+
+    /**
+     * 家族设置统一入口：保存阈值后同步已有积分规则，避免「设置页一套、规则页一套」口径漂移。
+     * 同步范围是请假自动扣分（monthEndAbsent）、全勤加分（monthEnd）与伤害门槛（upload）三类旧版规则；
+     * v2 结构化规则由用户在规则页自行维护，不在此覆盖。
+     */
+    @Transactional
+    public TenantConfig.Thresholds saveThresholds(String tenantId, TenantConfig.Thresholds req) {
+        TenantConfig.Thresholds t = req == null ? new TenantConfig.Thresholds() : copyThresholds(req);
+        t.filled();
+
+        TenantConfig c = config(tenantId);
+        c.setThresholds(t);
+        if (c.getId() == null) configMapper.insert(c); else configMapper.updateById(c);
+
+        List<PointRule> rules = ruleMapper.selectList(Wrappers.lambdaQuery(PointRule.class)
+                .eq(PointRule::getTenantId, tenantId).eq(PointRule::getEnabled, true));
+        for (PointRule rule : rules) {
+            PointRule.OverRule o = rule.getOver();
+            if (o == null) continue;
+            String trigger = o.getTrigger() == null ? "" : o.getTrigger().toLowerCase(Locale.ROOT);
+            if ("monthEndAbsent".equals(trigger)) {
+                o.setMissedTimes(t.getMonthlyLeaveLimit());
+                o.setLowChallenge(t.getLowChallenge());
+                o.setMissedPenalty(t.getMissedPenalty());
+                ruleMapper.updateById(rule);
+            } else if ("monthEnd".equals(trigger)) {
+                o.setDamageFloor(t.getDamageFloor());
+                o.setQualifiedFloor(t.getDamageFloor());
+                o.setQualifiedTimes(t.getQualifiedTimes());
+                o.setBonus(t.getQualifiedBonus());
+                ruleMapper.updateById(rule);
+            } else if ("upload".equals(trigger) && rule.getThreshold() != null) {
+                rule.setThreshold((int) Math.min(t.getDamageFloor(), Integer.MAX_VALUE));
+                ruleMapper.updateById(rule);
+            }
+        }
+
+        Tenant tenant = tenantMapper.selectById(tenantId);
+        if (tenant != null) {
+            tenant.setCap(t.getMemberLimit());
+            tenantMapper.updateById(tenant);
+        }
+
+        ChangeRecord record = new ChangeRecord();
+        record.setTenantId(tenantId);
+        record.setTime(LocalDateTime.now());
+        record.setName("家族阈值配置");
+        record.setType("settings");
+        record.setDescription(describeThresholds(t));
+        record.setSource("family-settings");
+        record.setOperator(VisitorContext.account());
+        changeMapper.insert(record);
+        return t;
+    }
+
+    private TenantConfig.Thresholds copyThresholds(TenantConfig.Thresholds r) {
+        TenantConfig.Thresholds t = new TenantConfig.Thresholds();
+        t.setWeeklyLeaveLimit(r.getWeeklyLeaveLimit());
+        t.setMonthlyLeaveLimit(r.getMonthlyLeaveLimit());
+        t.setLowChallenge(r.getLowChallenge());
+        t.setMixed3MinChallenges(r.getMixed3MinChallenges());
+        t.setDangerExtraLeaves(r.getDangerExtraLeaves());
+        t.setDamageFloor(r.getDamageFloor());
+        t.setTeamSizeLimit(r.getTeamSizeLimit());
+        t.setMemberLimit(r.getMemberLimit());
+        t.setViceLimit(r.getViceLimit());
+        t.setElderLimit(r.getElderLimit());
+        t.setMissedPenalty(r.getMissedPenalty());
+        t.setQualifiedTimes(r.getQualifiedTimes());
+        t.setQualifiedBonus(r.getQualifiedBonus());
+        return t;
+    }
+
+    private String describeThresholds(TenantConfig.Thresholds t) {
+        return "每周请假≤" + t.getWeeklyLeaveLimit() + "次；月度扣分线" + t.getMonthlyLeaveLimit()
+                + "次；混三<" + t.getLowChallenge() + "次；最低伤害" + t.getDamageFloor()
+                + "；每队≤" + t.getTeamSizeLimit() + "人；成员≤" + t.getMemberLimit() + "人";
     }
 
     public List<ChangeRecord> changes(String tenantId, String type, String keyword) {

@@ -82,6 +82,13 @@ public class AbyssController {
         return R.ok(abyssService.list(VisitorContext.tenantId()));
     }
 
+    /** 成员端：本人各期深渊战报（每期仅返回本人一行，不泄露他人数据） */
+    @GetMapping("/me/abyss-reports")
+    public R<List<AbyssReport>> myReports() {
+        permissionService.require("my-records");
+        return R.ok(abyssService.myReports(VisitorContext.tenantId(), VisitorContext.account()));
+    }
+
     @PostMapping("/abyss/reports/import")
     public R<BizDtos.Result> importReport(@RequestBody BizDtos.AbyssImportReq req) {
         permissionService.require("records");

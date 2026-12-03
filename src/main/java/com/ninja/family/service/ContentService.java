@@ -17,12 +17,18 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Pattern;
 
 @Service
 @RequiredArgsConstructor
 public class ContentService extends ServiceImpl<AnnouncementMapper, Announcement> {
     private final MomentMapper momentMapper;
     private final IdGenerator idGen;
+
+    /** 动态图片只接受本站 moments 目录，杜绝外链与路径穿越 */
+    private static final Pattern MOMENT_IMAGE = Pattern.compile("^/api/files/moments/[A-Za-z0-9_.-]+$");
+    private static final int MAX_IMAGES = 9;
 
     /**
      * 公告列表：全家族公告（team_id 为空）人人可见；队伍专属公告仅该队成员与管理端可见。
@@ -80,20 +86,41 @@ public class ContentService extends ServiceImpl<AnnouncementMapper, Announcement
         Moment m = momentMapper.selectById(id);
         if (m == null || !tenantId.equals(m.getTenantId())) return false;
         if (Boolean.TRUE.equals(approved)) m.setLikes((m.getLikes() == null ? 0 : m.getLikes()) + 1);
-        else m.setContent("[已隐藏] " + m.getContent());
+        else {
+            m.setContent("[已隐藏] " + (m.getContent() == null ? "" : m.getContent()));
+            m.setImages(new ArrayList<>()); // 隐藏时同步移除图片，避免正文隐藏但图片仍可见
+        }
         momentMapper.updateById(m);
         return true;
     }
 
+    /**
+     * 发布动态：支持「纯文本」「纯图片」「文本+图片」。
+     * 图片只接受本站上传路径，最多 9 张，杜绝外链与路径穿越。
+     */
     @Transactional
-    public Moment publishMoment(String tenantId, String memberId, String text) {
-        if (text == null || text.isBlank()) return null;
+    public Moment publishMoment(String tenantId, String memberId, String text, List<String> images) {
+        String content = text == null ? "" : text.trim();
+        List<String> safeImages = new ArrayList<>();
+        if (images != null) {
+            if (images.size() > MAX_IMAGES) throw new com.ninja.family.common.BusinessException(4000, 400, "动态最多上传 9 张图片");
+            for (String url : images) {
+                if (url == null || url.isBlank()) continue;
+                String trimmed = url.trim();
+                if (!MOMENT_IMAGE.matcher(trimmed).matches()) {
+                    throw new com.ninja.family.common.BusinessException(4000, 400, "图片地址不合法，请重新上传");
+                }
+                safeImages.add(trimmed);
+            }
+        }
+        if (content.isEmpty() && safeImages.isEmpty()) return null;
+
         Moment m = new Moment();
         m.setId(idGen.next("P", 4));
         m.setTenantId(tenantId);
         m.setMemberId(memberId);
-        m.setContent(text.trim());
-        m.setImages(new ArrayList<>());
+        m.setContent(content);
+        m.setImages(safeImages);
         m.setTime(LocalDateTime.now());
         m.setLikes(0);
         m.setComments(new ArrayList<>());

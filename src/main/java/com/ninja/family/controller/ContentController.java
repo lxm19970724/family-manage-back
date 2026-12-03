@@ -1,5 +1,6 @@
 package com.ninja.family.controller;
 
+import com.ninja.family.common.BusinessException;
 import com.ninja.family.common.PageResult;
 import com.ninja.family.common.R;
 import com.ninja.family.dto.BizDtos;
@@ -12,9 +13,17 @@ import com.ninja.family.security.VisitorContext;
 import com.ninja.family.service.ContentService;
 import com.ninja.family.service.PermissionService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api")
@@ -23,6 +32,12 @@ public class ContentController {
     private final ContentService contentService;
     private final PermissionService permissionService;
     private final MemberMapper memberMapper;
+
+    @Value("${family.upload-dir:./uploads}")
+    private String uploadDir;
+
+    private static final Set<String> ALLOWED_IMAGE_EXT = Set.of("jpg", "jpeg", "png", "gif", "webp");
+    private static final long MAX_IMAGE_SIZE = 5L * 1024 * 1024;
 
     @GetMapping("/announcements")
     public R<PageResult<Announcement>> announcements(@RequestParam(required = false) String status,
@@ -65,9 +80,35 @@ public class ContentController {
         return R.ok(contentService.moderate(VisitorContext.tenantId(), id, req.getApproved()));
     }
 
+    /** 上传动态配图：已登录成员可用，返回可访问 URL（发布动态时随 images 一起提交） */
+    @PostMapping("/me/moments/images")
+    public R<Map<String, String>> uploadMomentImage(@RequestParam("file") MultipartFile file) {
+        if (VisitorContext.current() == null) throw new BusinessException(4010, 401, "未登录");
+        if (file == null || file.isEmpty()) throw new BusinessException(4000, 400, "请选择图片文件");
+        if (file.getSize() > MAX_IMAGE_SIZE) throw new BusinessException(4000, 400, "图片不能超过 5MB");
+        String original = file.getOriginalFilename() == null ? "" : file.getOriginalFilename();
+        int dot = original.lastIndexOf('.');
+        String ext = dot >= 0 ? original.substring(dot + 1).toLowerCase(Locale.ROOT) : "";
+        if (!ALLOWED_IMAGE_EXT.contains(ext)) throw new BusinessException(4000, 400, "仅支持 jpg/png/gif/webp 图片");
+        try {
+            Path dir = Paths.get(uploadDir, "moments").toAbsolutePath().normalize();
+            Files.createDirectories(dir);
+            String name = "moment_" + UUID.randomUUID().toString().replace("-", "") + "." + ext;
+            Path target = dir.resolve(name).normalize();
+            if (!target.startsWith(dir)) throw new BusinessException(4000, 400, "非法文件路径");
+            file.transferTo(target.toFile());
+            return R.ok(Map.of("url", "/api/files/moments/" + name));
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            return R.fail(5000, "图片上传失败：" + e.getMessage());
+        }
+    }
+
     @PostMapping("/me/moments")
     public R<Moment> publishMoment(@RequestBody BizDtos.MomentReq req) {
-        return R.ok(contentService.publishMoment(VisitorContext.tenantId(), VisitorContext.current().getMemberId(), req.getText()));
+        return R.ok(contentService.publishMoment(VisitorContext.tenantId(), VisitorContext.current().getMemberId(),
+                req.getText(), req.getImages()));
     }
 
     @PostMapping("/me/moments/{id}/like")

@@ -156,6 +156,8 @@ public class BizDtos {
     @Data
     public static class MomentReq {
         private String text;
+        /** 图片地址（本站 /api/files/moments/ 路径），最多 9 张；可与文本同时存在，也可仅图片 */
+        private List<String> images;
     }
 
     @Data

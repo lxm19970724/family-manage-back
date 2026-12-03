@@ -28,6 +28,7 @@ public class MemberService extends ServiceImpl<MemberMapper, Member> {
     private final ImportRecordMapper importMapper;
     private final AnnouncementMapper announcementMapper;
     private final TenantMapper tenantMapper;
+    private final TenantConfigMapper configMapper;
     private final FamilyUserMapper userMapper;
     private final PasswordHasher hasher;
     private final IdGenerator idGen;
@@ -92,9 +93,11 @@ public class MemberService extends ServiceImpl<MemberMapper, Member> {
         if (StringUtils.hasText(m.getAccount())) tokenUtil.bump(m.getAccount());
         String shown = AccessControl.ROLE_MEMBER.equals(label) ? "成员" : label;
         addChange(tenantId, m, "role", shown, "manual", operator);
-        // 职位变更统一自动发布公告：操作人展示名称而非登录账号
-        autoAnnounce(tenantId, "职位变更公告",
-                displayOperator(tenantId, operator) + " 任命 " + m.getNameDisplay() + " 为" + shown + "，请留意家族身份变动");
+        // 仅家族管理身份（族长/副族长/长老）的任免自动生成公告；豪杰/精英/族员等荣誉身份不公告
+        if (AccessControl.MANAGEMENT_ROLES.contains(targetRole)) {
+            autoAnnounce(tenantId, "职位变更公告",
+                    displayOperator(tenantId, operator) + " 任命 " + m.getNameDisplay() + " 为" + shown + "，请留意家族身份变动");
+        }
         return BizDtos.Result.of(true, m.getNameDisplay() + " 已任命为" + shown);
     }
 
@@ -168,8 +171,7 @@ public class MemberService extends ServiceImpl<MemberMapper, Member> {
     public BizDtos.Result importDiff(String tenantId, List<Object> addNames, List<String> removeIds,
                                      List<String> allUids, String operator, String fileName) {
         List<BizDtos.ImportDiffReq.MemberImportRow> adds = parseRows(addNames);
-        Tenant tenant = tenantMapper.selectById(tenantId);
-        int cap = tenant != null && tenant.getCap() != null ? tenant.getCap() : 100;
+        int cap = familyThresholds(tenantId).getMemberLimit();
 
         List<Member> current = baseMapper.selectList(
                 Wrappers.lambdaQuery(Member.class).eq(Member::getTenantId, tenantId));
@@ -452,14 +454,27 @@ public class MemberService extends ServiceImpl<MemberMapper, Member> {
      * 管理职位人数上限校验。只统计「在家族」成员（status=active），退出/清退不占名额。
      * 返回 null 表示允许；否则返回拒绝原因。上限为 0 表示不限制。
      */
+    /** 家族统一阈值：未配置时沿用环境变量默认值，保持旧行为。 */
+    private TenantConfig.Thresholds familyThresholds(String tenantId) {
+        TenantConfig c = configMapper.selectById(tenantId);
+        if (c != null && c.getThresholds() != null) return c.getThresholds().filled();
+        TenantConfig.Thresholds fallback = new TenantConfig.Thresholds();
+        fallback.setViceLimit(viceLimit);
+        fallback.setElderLimit(elderLimit);
+        Tenant tenant = tenantMapper.selectById(tenantId);
+        if (tenant != null && tenant.getCap() != null) fallback.setMemberLimit(tenant.getCap());
+        return fallback;
+    }
+
     private String checkRoleQuota(String tenantId, String targetRole) {
         int limit;
         String name;
+        TenantConfig.Thresholds th = familyThresholds(tenantId);
         if (AccessControl.ROLE_VICE.equals(targetRole)) {
-            limit = viceLimit;
+            limit = th.getViceLimit();
             name = "副族长";
         } else if (AccessControl.ROLE_ELDER.equals(targetRole)) {
-            limit = elderLimit;
+            limit = th.getElderLimit();
             name = "长老";
         } else {
             return null;
@@ -483,8 +498,9 @@ public class MemberService extends ServiceImpl<MemberMapper, Member> {
     /** 名额使用情况：供前端展示与禁用已达上限的身份选项 */
     public Map<String, Object> roleLimitStatus(String tenantId) {
         Map<String, Object> status = new LinkedHashMap<>();
-        status.put("vice", quota(tenantId, AccessControl.ROLE_VICE, viceLimit, "副族长"));
-        status.put("elder", quota(tenantId, AccessControl.ROLE_ELDER, elderLimit, "长老"));
+        TenantConfig.Thresholds th = familyThresholds(tenantId);
+        status.put("vice", quota(tenantId, AccessControl.ROLE_VICE, th.getViceLimit(), "副族长"));
+        status.put("elder", quota(tenantId, AccessControl.ROLE_ELDER, th.getElderLimit(), "长老"));
         return status;
     }
 

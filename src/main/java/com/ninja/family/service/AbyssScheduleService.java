@@ -120,8 +120,9 @@ public class AbyssScheduleService {
         List<Member> all = memberMapper.selectList(Wrappers.lambdaQuery(Member.class).eq(Member::getTenantId, tenantId));
         Set<String> idSet = new HashSet<>(ids);
         long current = all.stream().filter(m -> teamId.equals(m.getTeam()) && !idSet.contains(m.getId())).count();
-        if (current + ids.size() > TEAM_SIZE_LIMIT) {
-            return BizDtos.Result.of(false, "每队最多 " + TEAM_SIZE_LIMIT + " 人（含队长），当前调整后会超过上限");
+        int limit = teamSizeLimit(cfg);
+        if (current + ids.size() > limit) {
+            return BizDtos.Result.of(false, "每队最多 " + limit + " 人（含队长），当前调整后会超过上限");
         }
         Map<String, Member> byId = all.stream().collect(Collectors.toMap(Member::getId, m -> m, (a, b) -> a, LinkedHashMap::new));
         List<String> invalid = ids.stream().filter(id -> !byId.containsKey(id)
@@ -228,6 +229,12 @@ public class AbyssScheduleService {
     }
 
     // ---------------- 内部方法 ----------------
+
+    /** 每队人数上限：家族设置可配，未配置时沿用默认值 10。 */
+    private int teamSizeLimit(TenantConfig cfg) {
+        if (cfg == null || cfg.getThresholds() == null) return TEAM_SIZE_LIMIT;
+        return cfg.getThresholds().filled().getTeamSizeLimit();
+    }
 
     private TenantConfig config(String tenantId) {
         TenantConfig c = configMapper.selectById(tenantId);

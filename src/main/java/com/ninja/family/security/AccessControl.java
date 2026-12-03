@@ -24,9 +24,9 @@ public final class AccessControl {
     static {
         // 租户管理员：家族管理（成员建档 + 家族身份任命）
         ACCESS.put(ROLE_ADMIN, set(PAGE_LEADER_APPOINT));
-        ACCESS.put(ROLE_LEADER, set("dashboard", "members", "changes", "abyss", "records", "points", "rules", "rewards", "redemptions", "approvals", "content", "subscription", "settings", "audit", "my-profile", "mobile"));
-        ACCESS.put(ROLE_VICE, set("dashboard", "members", "changes", "abyss", "records", "points", "rules", "rewards", "redemptions", "approvals", "content", "subscription", "settings", "audit", "my-profile", "mobile"));
-        ACCESS.put(ROLE_ELDER, set("dashboard", "members", "changes", "abyss", "records", "points", "rules", "rewards", "redemptions", "approvals", "content", "my-profile", "mobile"));
+        ACCESS.put(ROLE_LEADER, set("dashboard", "members", "changes", "abyss", "records", "points", "rules", "rewards", "redemptions", "approvals", "content", "subscription", "settings", "audit", "my-moments", "my-profile", "mobile"));
+        ACCESS.put(ROLE_VICE, set("dashboard", "members", "changes", "abyss", "records", "points", "rules", "rewards", "redemptions", "approvals", "content", "subscription", "settings", "audit", "my-moments", "my-profile", "mobile"));
+        ACCESS.put(ROLE_ELDER, set("dashboard", "members", "changes", "abyss", "records", "points", "rules", "rewards", "redemptions", "approvals", "content", "my-moments", "my-profile", "mobile"));
         ACCESS.put(ROLE_MEMBER, set("my-overview", "my-records", "my-points", "my-shop", "my-requests", "my-notices", "my-moments", "my-profile", "my-team", "mobile"));
         ACCESS.put(ROLE_DEV, set("dev-overview", "dev-tenants", "dev-new", "dev-billing", "dev-accounts", "dev-log", "dev-settings"));
     }
@@ -42,6 +42,9 @@ public final class AccessControl {
 
     /** 可在家族设置中开关兑换权限的管理角色（租户管理员不参与积分；积分管理页默认开放） */
     public static final Set<String> POINT_CONFIG_ROLES = set(ROLE_LEADER, ROLE_VICE, ROLE_ELDER);
+
+    /** 家族管理身份：任免时自动生成公告；豪杰/精英/新锐等荣誉身份不在此列 */
+    public static final Set<String> MANAGEMENT_ROLES = set(ROLE_LEADER, ROLE_VICE, ROLE_ELDER);
 
     private static Set<String> set(String... items) {
         return new HashSet<>(Arrays.asList(items));

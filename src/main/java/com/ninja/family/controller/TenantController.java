@@ -41,6 +41,13 @@ public class TenantController {
         return R.ok(tenantService.savePermissions(VisitorContext.tenantId(), req));
     }
 
+    /** 家族统一阈值：出勤请假 / 战报统计 / 成员队伍 / 积分奖励 */
+    @PatchMapping("/tenant/thresholds")
+    public R<TenantConfig.Thresholds> saveThresholds(@RequestBody TenantConfig.Thresholds req) {
+        permissionService.require("settings");
+        return R.ok(tenantService.saveThresholds(VisitorContext.tenantId(), req));
+    }
+
     @GetMapping("/tenant/subscription")
     public R<Tenant.SubscriptionView> subscription() {
         return R.ok(tenantService.get(VisitorContext.tenantId()).getSubscription());

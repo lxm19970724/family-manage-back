@@ -34,6 +34,7 @@ public class AbyssService {
     private final PointLedgerMapper ledgerMapper;
     private final MemberMapper memberMapper;
     private final MemberService memberService;
+    private final TenantConfigMapper configMapper;
     private final IdGenerator idGen;
     private final RuleEngineService ruleEngine;
 
@@ -98,6 +99,30 @@ public class AbyssService {
         reports.sort(Comparator.comparing(AbyssService::fridayOf).reversed()
                 .thenComparing(AbyssReport::getUploadedAt, Comparator.nullsLast(Comparator.reverseOrder())));
         return reports;
+    }
+
+    /** 成员端本人历史：每期战报仅保留当前账号对应的一行，按归属周五倒序；未参与的期次跳过 */
+    public List<AbyssReport> myReports(String tenantId, String account) {
+        List<AbyssReport> mine = new ArrayList<>();
+        if (account == null || account.isBlank()) return mine;
+        for (AbyssReport report : list(tenantId)) {
+            if (report.getRows() == null) continue;
+            AbyssReport.AbyssRow row = report.getRows().stream()
+                    .filter(r -> r != null && account.equals(r.getUid()))
+                    .findFirst().orElse(null);
+            if (row == null) continue;
+            AbyssReport copy = new AbyssReport();
+            copy.setId(report.getId());
+            copy.setTitle(report.getTitle());
+            copy.setFile(report.getFile());
+            copy.setWeek(report.getWeek());
+            copy.setDate(report.getDate());
+            copy.setUploadedAt(report.getUploadedAt());
+            copy.setUploadedBy(report.getUploadedBy());
+            copy.setRows(List.of(row));
+            mine.add(copy);
+        }
+        return mine;
     }
 
     /**
@@ -271,7 +296,7 @@ public class AbyssService {
     /**
      * 成员管理页的出勤预警：按「请假自动扣分」规则同一口径统计本月请假次数。
      * 请假 = 未参与（当月战报无该成员 / 标记 absent / 无有效伤害）或混三（挑战次数 < lowChallenge）。
-     * 同一归属周五重复上传只算一次；阈值取规则 missedTimes，未配置时默认 2。
+     * 同一归属周五重复上传只算一次；阈值取家族设置（已同步到规则的 missedTimes）。
      */
     public List<AttendanceWarning> attendanceWarnings(String tenantId) {
         AbyssReport latest = latest(tenantId);
@@ -292,9 +317,13 @@ public class AbyssService {
                 break;
             }
         }
-        int threshold = cfg == null || cfg.getMissedTimes() == null || cfg.getMissedTimes() < 1
-                ? 2 : cfg.getMissedTimes();
-        int lowChallenge = cfg == null || cfg.getLowChallenge() == null ? 0 : cfg.getLowChallenge();
+        TenantConfig config = configMapper.selectById(tenantId);
+        TenantConfig.Thresholds th = config == null || config.getThresholds() == null
+                ? new TenantConfig.Thresholds() : config.getThresholds().filled();
+        int threshold = th.getMonthlyLeaveLimit();
+        int lowChallenge = th.getLowChallenge();
+        int weeklyLimit = th.getWeeklyLeaveLimit();
+        int dangerExtra = th.getDangerExtraLeaves();
 
         List<Map<String, AbyssReport.AbyssRow>> sessions = new ArrayList<>();
         for (AbyssReport r : monthReports) {
@@ -319,10 +348,14 @@ public class AbyssService {
         for (Member m : members) {
             String uid = m.getAccount().trim();
             int leave = 0;
+            int weeklyLeave = 0;
             for (Map<String, AbyssReport.AbyssRow> session : sessions) {
+                int sessionLeave = 0;
                 AbyssReport.AbyssRow row = session.get(uid);
-                if (row == null) { leave++; continue; }
-                if (lowChallenge > 0 && (row.getChallenges() == null || row.getChallenges() < lowChallenge)) leave++;
+                if (row == null) sessionLeave = 1;
+                else if (lowChallenge > 0 && (row.getChallenges() == null || row.getChallenges() < lowChallenge)) sessionLeave = 1;
+                leave += sessionLeave;
+                weeklyLeave = Math.max(weeklyLeave, sessionLeave);
             }
             AttendanceWarning w = new AttendanceWarning();
             w.setMemberId(m.getId());
@@ -332,7 +365,11 @@ public class AbyssService {
             w.setTotalSessions(totalSessions);
             w.setThreshold(threshold);
             w.setRuleName(ruleName);
-            w.setLevel(leave >= threshold + 2 ? "danger" : leave >= threshold ? "warning" : "normal");
+            w.setWeeklyLeaveCount(weeklyLeave);
+            w.setWeeklyThreshold(weeklyLimit);
+            boolean weeklyExceeded = weeklyLeave > weeklyLimit;
+            w.setLevel(leave >= threshold + dangerExtra ? "danger"
+                    : (leave >= threshold || weeklyExceeded) ? "warning" : "normal");
             result.add(w);
         }
         return result;
@@ -347,6 +384,10 @@ public class AbyssService {
         private int leaveCount;
         /** 本月已上传战报数 */
         private int totalSessions;
+        /** 单周最多请假次数（月内各周最大值） */
+        private int weeklyLeaveCount;
+        /** 每周请假上限，0 = 不启用 */
+        private int weeklyThreshold;
         /** 自动扣分阈值 */
         private int threshold;
         private String ruleName;

@@ -6,11 +6,13 @@ import com.ninja.family.entity.Member;
 import com.ninja.family.entity.PointLedger;
 import com.ninja.family.entity.PointRule;
 import com.ninja.family.entity.SettledWeek;
+import com.ninja.family.entity.TenantConfig;
 import com.ninja.family.mapper.AbyssReportMapper;
 import com.ninja.family.mapper.MemberMapper;
 import com.ninja.family.mapper.PointLedgerMapper;
 import com.ninja.family.mapper.PointRuleMapper;
 import com.ninja.family.mapper.SettledWeekMapper;
+import com.ninja.family.mapper.TenantConfigMapper;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -38,6 +40,7 @@ public class RuleEngineService {
     private final MemberMapper memberMapper;
     private final AbyssReportMapper reportMapper;
     private final SettledWeekMapper settledMapper;
+    private final TenantConfigMapper configMapper;
     private final IdGenerator idGen;
 
     // ==================== 上下文 ====================
@@ -54,6 +57,8 @@ public class RuleEngineService {
         private String operator;
         private int lowChallenge;
         private long qualifiedFloor;
+        /** 家族统一阈值：规则未显式配置时的兜底值 */
+        private TenantConfig.Thresholds thresholds = new TenantConfig.Thresholds();
         private Map<String, MonthlyStat> monthlyStats = new HashMap<>();
         private List<Subject> subjects = new ArrayList<>();
     }
@@ -109,19 +114,24 @@ public class RuleEngineService {
         ctx.setMonth(YearMonth.from(friday));
         ctx.setOperator(operator == null ? "系统" : operator);
 
+        TenantConfig familyConfig = configMapper.selectById(tenantId);
+        TenantConfig.Thresholds th = familyConfig == null || familyConfig.getThresholds() == null
+                ? new TenantConfig.Thresholds() : familyConfig.getThresholds().filled();
+        ctx.setThresholds(th);
+
         List<PointRule> enabled = enabledRules(tenantId);
         ctx.setLowChallenge(enabled.stream()
                 .map(PointRule::getOver)
                 .filter(Objects::nonNull)
                 .map(PointRule.OverRule::getLowChallenge)
                 .filter(v -> v != null && v > 0)
-                .findFirst().orElse(0));
+                .findFirst().orElse(th.getLowChallenge()));
         ctx.setQualifiedFloor(enabled.stream()
                 .map(PointRule::getOver)
                 .filter(Objects::nonNull)
                 .map(o -> o.getQualifiedFloor() != null ? o.getQualifiedFloor() : o.getDamageFloor())
                 .filter(v -> v != null && v > 0)
-                .findFirst().orElse(0L));
+                .findFirst().orElse(th.getDamageFloor()));
 
         List<AbyssReport> monthReports = monthReports(tenantId, ctx.getMonth(), friday);
         Map<String, MonthlyStat> stats = monthlyStats(monthReports, ctx.getLowChallenge(), ctx.getQualifiedFloor());
@@ -325,14 +335,16 @@ public class RuleEngineService {
         }
         if ("monthend".equals(trigger)) {
             if (ctx.getFriday() == null || !ctx.getFriday().equals(lastFridayOfMonth(ctx.getFriday()))) return null;
-            long floor = o.getDamageFloor() == null ? 0 : o.getDamageFloor();
-            int required = o.getQualifiedTimes() == null || o.getQualifiedTimes() < 1 ? 4 : o.getQualifiedTimes();
+            long floor = o.getDamageFloor() == null ? ctx.getThresholds().getDamageFloor() : o.getDamageFloor();
+            int required = o.getQualifiedTimes() == null || o.getQualifiedTimes() < 1
+                    ? ctx.getThresholds().getQualifiedTimes() : o.getQualifiedTimes();
             // 达标次数按当月全部战报统计，需要重新计算（上下文只统计出勤）
             int qualified = qualifiedCount(ctx.getTenantId(), ctx.getMonth(), ctx.getFriday(), s.getUid(), floor);
             return qualified >= required ? o.getBonus() : null;
         }
         if ("monthendabsent".equals(trigger)) {
-            int threshold = o.getMissedTimes() == null || o.getMissedTimes() < 1 ? 2 : o.getMissedTimes();
+            int threshold = o.getMissedTimes() == null || o.getMissedTimes() < 1
+                    ? ctx.getThresholds().getMonthlyLeaveLimit() : o.getMissedTimes();
             int penalty = Math.abs(o.getMissedPenalty() == null ? 0 : o.getMissedPenalty());
             return penalty > 0 && s.getLeaveMonth() >= threshold ? -penalty : null;
         }

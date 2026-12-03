@@ -40,6 +40,9 @@ public class WebConfig implements WebMvcConfigurer {
         Path applyRoot = Paths.get(uploadDir, "applications").toAbsolutePath().normalize();
         registry.addResourceHandler("/api/files/applications/**")
                 .addResourceLocations("file:" + applyRoot.toString() + "/");
+        Path momentRoot = Paths.get(uploadDir, "moments").toAbsolutePath().normalize();
+        registry.addResourceHandler("/api/files/moments/**")
+                .addResourceLocations("file:" + momentRoot.toString() + "/");
     }
 
     @Override
