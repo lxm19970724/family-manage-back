@@ -111,9 +111,15 @@ public class ContentController {
                 req.getText(), req.getImages()));
     }
 
+    /** 删除自己发布的动态：仅作者本人可删，他人动态拒绝（后端按 memberId 归属校验） */
+    @DeleteMapping("/me/moments/{id}")
+    public R<Boolean> deleteMoment(@PathVariable String id) {
+        return R.ok(contentService.deleteMoment(VisitorContext.tenantId(), VisitorContext.current().getMemberId(), id));
+    }
+
     @PostMapping("/me/moments/{id}/like")
-    public R<Map<String, Integer>> like(@PathVariable String id) {
-        return R.ok(java.util.Collections.singletonMap("likes", contentService.like(VisitorContext.tenantId(), id)));
+    public R<Map<String, Object>> like(@PathVariable String id, @RequestParam(defaultValue = "true") boolean liked) {
+        return R.ok(contentService.toggleLike(VisitorContext.tenantId(), id, liked));
     }
 
     @PostMapping("/me/moments/{id}/comments")

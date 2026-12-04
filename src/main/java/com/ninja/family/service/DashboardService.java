@@ -18,6 +18,7 @@ import java.util.stream.Collectors;
 public class DashboardService {
     private final MemberMapper memberMapper;
     private final AbyssReportMapper reportMapper;
+    private final SettledWeekMapper settledMapper;
     private final RedemptionMapper redemptionMapper;
     private final PointLedgerMapper ledgerMapper;
     private final AnnouncementMapper announcementMapper;
@@ -28,7 +29,6 @@ public class DashboardService {
     public static class FamilyDashboard {
         private long memberCount;
         private long qualified;
-        private long unregistered;
         private long absent;
         private long pendingRedeem;
         private long draftAnnouncement;
@@ -63,7 +63,6 @@ public class DashboardService {
         if (report != null && report.getRows() != null) {
             d.setReportWeek(report.getWeek());
             d.setQualified(report.getRows().stream().filter(r -> Boolean.TRUE.equals(r.getQualified())).count());
-            d.setUnregistered(report.getRows().stream().filter(r -> Boolean.TRUE.equals(r.getUnregistered())).count());
             d.setAbsent(report.getRows().stream().filter(r -> Boolean.TRUE.equals(r.getAbsent())).count());
         }
         d.setPendingRedeem(redemptionMapper.selectCount(Wrappers.lambdaQuery(Redemption.class)
@@ -88,10 +87,21 @@ public class DashboardService {
 
         List<Todo> todos = new ArrayList<>();
         todos.add(todo("待审核兑换", d.getPendingRedeem(), "/redemptions"));
-        todos.add(todo("战报待结算", d.getUnregistered(), "/records"));
+        todos.add(todo("战报待结算", unsettledReports(tenantId), "/records"));
         todos.add(todo("草稿公告", d.getDraftAnnouncement(), "/content"));
         d.setTodos(todos);
         return d;
+    }
+
+    /** 尚未结算的战报份数：按战报周次与 t_settled_week 比对 */
+    private long unsettledReports(String tenantId) {
+        Set<String> settledWeeks = settledMapper.selectList(Wrappers.lambdaQuery(SettledWeek.class)
+                .eq(SettledWeek::getTenantId, tenantId)).stream()
+                .map(SettledWeek::getWeek).filter(Objects::nonNull).collect(Collectors.toSet());
+        return reportMapper.selectList(Wrappers.lambdaQuery(AbyssReport.class)
+                .eq(AbyssReport::getTenantId, tenantId)).stream()
+                .filter(r -> r.getWeek() == null || !settledWeeks.contains(r.getWeek()))
+                .count();
     }
 
     private Todo todo(String label, long count, String path) {

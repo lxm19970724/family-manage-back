@@ -256,6 +256,36 @@ public class AbyssService {
                         + " / 恢复 " + restored + " 人 / 退出锁定 " + locked + " 人" + replaceNote + autoSummary);
     }
 
+    /**
+     * 家族管理为战报行设置出勤报备标记：请假 / 未请假 / 清除。
+     * 标记只影响出勤预警的展示拆分（请假 X 次 / 未请假 Y 次），不改变缺勤次数、预警等级或积分。
+     */
+    @Transactional
+    public AbyssReport setLeaveMark(String tenantId, String reportId, String uid, String mark, String operator) {
+        if (reportId == null || reportId.isBlank()) throw new BusinessException("战报不能为空");
+        AbyssReport report = reportMapper.selectById(reportId.trim());
+        if (report == null || !tenantId.equals(report.getTenantId())) {
+            throw new BusinessException("战报不存在或不属于当前家族");
+        }
+        if (uid == null || uid.isBlank()) throw new BusinessException("成员 UID 不能为空");
+        String normalized = mark == null || mark.isBlank() || "none".equalsIgnoreCase(mark.trim())
+                ? null : mark.trim().toLowerCase(Locale.ROOT);
+        if (normalized != null && !"leave".equals(normalized) && !"unexcused".equals(normalized)) {
+            throw new BusinessException("出勤标记仅支持请假 / 未请假");
+        }
+        if (report.getRows() != null) report.getRows().forEach(AbyssService::normalizeRow);
+        String target = uid.trim();
+        AbyssReport.AbyssRow row = report.getRows() == null ? null : report.getRows().stream()
+                .filter(r -> r != null && target.equals(r.getUid()))
+                .findFirst().orElse(null);
+        if (row == null) throw new BusinessException("该成员不在本期战报中");
+        row.setLeaveMark(normalized);
+        reportMapper.updateById(report);
+        log.info("战报 {} 出勤标记：UID={} mark={} operator={}", reportId, target,
+                normalized == null ? "清除" : normalized, operator);
+        return report;
+    }
+
     /** 规则是否配置了自动触发（v2 按 triggerType，旧版按 trigger） */
     private static boolean isAutoRule(PointRule rule) {
         if (rule == null || rule.getOver() == null) return false;
@@ -293,9 +323,31 @@ public class AbyssService {
         return summary.toString();
     }
 
+    /** 是否已显式报备（请假 / 未请假） */
+    private static boolean isMarked(String mark) {
+        return "leave".equalsIgnoreCase(mark) || "unexcused".equalsIgnoreCase(mark);
+    }
+
+    /**
+     * 单期出勤判定（月度预警 / 累计档案共用）：返回缺勤原因，null = 正常出席。
+     * 未标记时沿用原口径：无该成员行 / absent / 无有效伤害 = 未参与；挑战次数低于 lowChallenge = 混三。
+     * 家族管理显式标记的行（含未达标）强制计入，并按伤害线给出原因，供累计档案逐次明细展示。
+     */
+    private static String absenceReasonOf(AbyssReport.AbyssRow row, String mark, int lowChallenge, long damageFloor) {
+        if (row == null) return "未参与";
+        long damage = row.getDamage() == null ? 0L : row.getDamage();
+        int challenges = row.getChallenges() == null ? 0 : row.getChallenges();
+        if (Boolean.TRUE.equals(row.getAbsent()) || damage <= 0) return "未参与";
+        if (challenges == 0) return "未参与"; // 与战报页「挑战=0 即未参与」的展示口径一致
+        if (lowChallenge > 0 && challenges < lowChallenge) return "混三";
+        if (isMarked(mark)) return damageFloor > 0 && damage < damageFloor ? "未达标" : "手动标记";
+        return null;
+    }
+
     /**
      * 成员管理页的出勤预警：按「请假自动扣分」规则同一口径统计本月请假次数。
-     * 请假 = 未参与（当月战报无该成员 / 标记 absent / 无有效伤害）或混三（挑战次数 < lowChallenge）。
+     * 请假 = 未参与（当月战报无该成员 / 标记 absent / 无有效伤害）或混三（挑战次数 < lowChallenge）；
+     * 家族管理在战报行显式标记请假 / 未请假的成员也计入（含未达标行），用于出勤预警展示拆分。
      * 同一归属周五重复上传只算一次；阈值取家族设置（已同步到规则的 missedTimes）。
      */
     public List<AttendanceWarning> attendanceWarnings(String tenantId) {
@@ -325,18 +377,17 @@ public class AbyssService {
         int weeklyLimit = th.getWeeklyLeaveLimit();
         int dangerExtra = th.getDangerExtraLeaves();
 
+        // 每期战报按 UID 去重保留原始行，缺勤判定统一交给 absenceReasonOf
         List<Map<String, AbyssReport.AbyssRow>> sessions = new ArrayList<>();
         for (AbyssReport r : monthReports) {
-            Map<String, AbyssReport.AbyssRow> present = new HashMap<>();
+            Map<String, AbyssReport.AbyssRow> byUid = new HashMap<>();
             if (r.getRows() != null) {
                 for (AbyssReport.AbyssRow row : r.getRows()) {
                     if (row == null || row.getUid() == null || row.getUid().isBlank()) continue;
-                    if (Boolean.TRUE.equals(row.getAbsent())) continue;
-                    if (row.getDamage() == null || row.getDamage() <= 0) continue;
-                    present.putIfAbsent(row.getUid().trim(), row);
+                    byUid.putIfAbsent(row.getUid().trim(), row);
                 }
             }
-            sessions.add(present);
+            sessions.add(byUid);
         }
 
         List<AttendanceWarning> result = new ArrayList<>();
@@ -347,20 +398,23 @@ public class AbyssService {
                 .collect(java.util.stream.Collectors.toList());
         for (Member m : members) {
             String uid = m.getAccount().trim();
-            int leave = 0;
-            int weeklyLeave = 0;
-            for (Map<String, AbyssReport.AbyssRow> session : sessions) {
-                int sessionLeave = 0;
-                AbyssReport.AbyssRow row = session.get(uid);
-                if (row == null) sessionLeave = 1;
-                else if (lowChallenge > 0 && (row.getChallenges() == null || row.getChallenges() < lowChallenge)) sessionLeave = 1;
-                leave += sessionLeave;
-                weeklyLeave = Math.max(weeklyLeave, sessionLeave);
-            }
             AttendanceWarning w = new AttendanceWarning();
             w.setMemberId(m.getId());
             w.setUid(uid);
             w.setName(m.getNameDisplay());
+            int leave = 0;
+            int weeklyLeave = 0;
+            for (Map<String, AbyssReport.AbyssRow> session : sessions) {
+                AbyssReport.AbyssRow row = session.get(uid);
+                String mark = row == null ? null : row.getLeaveMark();
+                // 与累计档案共用同一判定：显式标记的未达标 / 其他行也计入，未标记仍按原口径
+                if (absenceReasonOf(row, mark, lowChallenge, th.getDamageFloor()) == null) continue;
+                if ("leave".equalsIgnoreCase(mark)) w.setApprovedLeaveCount(w.getApprovedLeaveCount() + 1);
+                else if ("unexcused".equalsIgnoreCase(mark)) w.setUnexcusedLeaveCount(w.getUnexcusedLeaveCount() + 1);
+                else w.setUnmarkedLeaveCount(w.getUnmarkedLeaveCount() + 1);
+                leave++;
+                weeklyLeave = 1;
+            }
             w.setLeaveCount(leave);
             w.setTotalSessions(totalSessions);
             w.setThreshold(threshold);
@@ -380,8 +434,14 @@ public class AbyssService {
         private String memberId;
         private String uid;
         private String name;
-        /** 本月请假次数（未参与 + 混三） */
+        /** 本月请假次数（未参与 + 混三），仍含已标记请假的记录 */
         private int leaveCount;
+        /** 其中：家族管理标记为「已请假」的缺勤次数 */
+        private int approvedLeaveCount;
+        /** 其中：标记为「未请假」的缺勤次数 */
+        private int unexcusedLeaveCount;
+        /** 其中：尚未标记的缺勤次数 */
+        private int unmarkedLeaveCount;
         /** 本月已上传战报数 */
         private int totalSessions;
         /** 单周最多请假次数（月内各周最大值） */
@@ -393,6 +453,131 @@ public class AbyssService {
         private String ruleName;
         /** normal / warning / danger */
         private String level;
+    }
+
+    /**
+     * 成员累计出勤档案（只读）：按归属周五去重遍历系统内全部战报，逐期给出缺勤原因与报备标记。
+     * 不参与扣分 / 预警等级计算；同日重复上传只按最新一期计一次。
+     */
+    public AttendanceHistory attendanceHistory(String tenantId, String memberId) {
+        Member member = memberService.get(tenantId, memberId);
+        if (member == null) throw new BusinessException("成员不存在或不属于当前家族");
+        String uid = member.getAccount() == null ? "" : member.getAccount().trim();
+        AttendanceHistory history = new AttendanceHistory();
+        history.setMemberId(member.getId());
+        history.setUid(uid);
+        history.setName(member.getNameDisplay());
+
+        TenantConfig config = configMapper.selectById(tenantId);
+        TenantConfig.Thresholds th = config == null || config.getThresholds() == null
+                ? new TenantConfig.Thresholds() : config.getThresholds().filled();
+        int lowChallenge = th.getLowChallenge();
+        long damageFloor = th.getDamageFloor();
+
+        // 按归属周五去重：list 已按归属周五倒序，首次即最新；同时统计每月应有期数
+        Map<LocalDate, AbyssReport> byFriday = new LinkedHashMap<>();
+        for (AbyssReport r : list(tenantId)) byFriday.putIfAbsent(fridayOf(r), r);
+        Map<String, Integer> sessionsByMonth = new LinkedHashMap<>();
+        for (LocalDate friday : byFriday.keySet()) {
+            sessionsByMonth.merge(YearMonth.from(friday).toString(), 1, Integer::sum);
+        }
+        List<LocalDate> fridays = new ArrayList<>(byFriday.keySet()); // 已倒序
+        history.setSince(fridays.isEmpty() ? null : fridays.get(fridays.size() - 1).toString());
+        AttendanceSummary summary = history.getSummary();
+        summary.setTotalSessions(fridays.size());
+        if (uid.isEmpty()) return history;
+
+        Map<String, AttendanceMonth> monthMap = new LinkedHashMap<>();
+        List<AttendanceRecord> records = new ArrayList<>();
+        for (LocalDate friday : fridays) {
+            AbyssReport report = byFriday.get(friday);
+            AbyssReport.AbyssRow row = null;
+            if (report.getRows() != null) {
+                for (AbyssReport.AbyssRow candidate : report.getRows()) {
+                    if (candidate == null || candidate.getUid() == null) continue;
+                    if (uid.equals(candidate.getUid().trim())) { row = candidate; break; }
+                }
+            }
+            String mark = row == null ? null : row.getLeaveMark();
+            String reason = absenceReasonOf(row, mark, lowChallenge, damageFloor);
+            if (reason == null) continue;
+
+            String markKey = "leave".equalsIgnoreCase(mark) ? "leave"
+                    : "unexcused".equalsIgnoreCase(mark) ? "unexcused" : "none";
+            AttendanceRecord item = new AttendanceRecord();
+            item.setReportId(report.getId());
+            item.setFriday(friday.toString());
+            item.setReason(reason);
+            item.setMark(markKey);
+            item.setChallenges(row == null ? 0 : (row.getChallenges() == null ? 0 : row.getChallenges()));
+            item.setDamage(row == null ? 0L : (row.getDamage() == null ? 0L : row.getDamage()));
+            records.add(item);
+
+            summary.setAbsences(summary.getAbsences() + 1);
+            if ("leave".equals(markKey)) summary.setApprovedLeave(summary.getApprovedLeave() + 1);
+            else if ("unexcused".equals(markKey)) summary.setUnexcusedLeave(summary.getUnexcusedLeave() + 1);
+            else summary.setUnmarkedLeave(summary.getUnmarkedLeave() + 1);
+
+            String month = YearMonth.from(friday).toString();
+            AttendanceMonth ms = monthMap.computeIfAbsent(month, key -> {
+                AttendanceMonth m = new AttendanceMonth();
+                m.setMonth(key);
+                m.setTotalSessions(sessionsByMonth.getOrDefault(key, 0));
+                return m;
+            });
+            ms.setAbsences(ms.getAbsences() + 1);
+            if ("leave".equals(markKey)) ms.setApprovedLeave(ms.getApprovedLeave() + 1);
+            else if ("unexcused".equals(markKey)) ms.setUnexcusedLeave(ms.getUnexcusedLeave() + 1);
+            else ms.setUnmarkedLeave(ms.getUnmarkedLeave() + 1);
+        }
+        history.setRecords(records);
+        history.setByMonth(new ArrayList<>(monthMap.values())); // 按首次出现顺序，即月份倒序
+        return history;
+    }
+
+    @Data
+    public static class AttendanceHistory {
+        private String memberId;
+        private String uid;
+        private String name;
+        /** 系统内最早战报归属周五，作为累计统计的数据起点 */
+        private String since;
+        private AttendanceSummary summary = new AttendanceSummary();
+        /** 按月份倒序 */
+        private List<AttendanceMonth> byMonth = new ArrayList<>();
+        /** 按战报日期倒序 */
+        private List<AttendanceRecord> records = new ArrayList<>();
+    }
+
+    @Data
+    public static class AttendanceSummary {
+        private int absences;
+        private int approvedLeave;
+        private int unexcusedLeave;
+        private int unmarkedLeave;
+        private int totalSessions;
+    }
+
+    @Data
+    public static class AttendanceMonth {
+        private String month;
+        private int absences;
+        private int totalSessions;
+        private int approvedLeave;
+        private int unexcusedLeave;
+        private int unmarkedLeave;
+    }
+
+    @Data
+    public static class AttendanceRecord {
+        private String reportId;
+        private String friday;
+        /** 未参与 / 混三 / 未达标 / 手动标记 */
+        private String reason;
+        /** leave / unexcused / none */
+        private String mark;
+        private int challenges;
+        private long damage;
     }
 
     /**
@@ -578,7 +763,7 @@ public class AbyssService {
             if (row.getUid() == null) continue;
             if (!seen.add(row.getUid())) result.issue("重复 UID " + row.getUid());
         }
-        // 补建未登记 UID
+        // 补建战报中出现但尚未建档的成员
         if (Boolean.TRUE.equals(req.getCreateMissing())) {
             result.setCreated(memberService.createMissingFromReport(tenantId, rows));
         }
@@ -589,9 +774,9 @@ public class AbyssService {
 
         for (AbyssReport.AbyssRow row : rows) {
             if (Boolean.TRUE.equals(row.getAbsent())) continue;
-            if (Boolean.TRUE.equals(row.getUnregistered()) && !Boolean.TRUE.equals(req.getCreateMissing())) continue;
+            if (row.getUid() == null || row.getUid().isBlank()) continue; // 无 UID 的行不参与结算
             Member m = memberService.findByAccount(tenantId, row.getUid());
-            if (m == null) { result.issue("未登记 UID " + row.getUid()); continue; }
+            if (m == null) { result.issue("成员档案不存在，UID " + row.getUid()); continue; }
 
             RuleEngineService.Subject subject = RuleEngineService.Subject.of(
                     m, row, ctx.getMonthlyStats().get(row.getUid() == null ? "" : row.getUid().trim()));

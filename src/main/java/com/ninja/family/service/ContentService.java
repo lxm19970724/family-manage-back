@@ -18,6 +18,7 @@ import org.springframework.util.StringUtils;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 @Service
@@ -128,13 +129,33 @@ public class ContentService extends ServiceImpl<AnnouncementMapper, Announcement
         return m;
     }
 
+    /**
+     * 删除自己发布的动态：严格校验租户 + 作者归属，他人动态一律返回 false，不可删除。
+     */
     @Transactional
-    public Integer like(String tenantId, String id) {
+    public boolean deleteMoment(String tenantId, String memberId, String id) {
+        Moment m = momentMapper.selectById(id);
+        if (m == null || !tenantId.equals(m.getTenantId())) return false;
+        if (!java.util.Objects.equals(memberId, m.getMemberId())) return false;
+        return momentMapper.deleteById(id) > 0;
+    }
+
+    /**
+     * 点赞切换：前端用 localStorage 按 memberId+动态ID 判重并传来 liked 意图，后端只增减计数。
+     * 应用账号无 DDL 权限，无法持久化点赞人名单，故判重在前端、计数在后端（下限 0 防负数）。
+     */
+    @Transactional
+    public Map<String, Object> toggleLike(String tenantId, String id, boolean liked) {
         Moment m = momentMapper.selectById(id);
         if (m == null || !tenantId.equals(m.getTenantId())) return null;
-        m.setLikes((m.getLikes() == null ? 0 : m.getLikes()) + 1);
+        int likes = m.getLikes() == null ? 0 : m.getLikes();
+        likes = liked ? likes + 1 : Math.max(0, likes - 1);
+        m.setLikes(likes);
         momentMapper.updateById(m);
-        return m.getLikes();
+        Map<String, Object> result = new java.util.HashMap<>();
+        result.put("likes", likes);
+        result.put("liked", liked);
+        return result;
     }
 
     @Transactional

@@ -1,6 +1,7 @@
 package com.ninja.family.entity;
 
 import com.baomidou.mybatisplus.annotation.*;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import lombok.Data;
 import java.time.LocalDateTime;
 
@@ -24,6 +25,7 @@ public class AbyssReport {
     private java.util.List<AbyssRow> rows;
 
     @Data
+    @JsonIgnoreProperties(ignoreUnknown = true) // 兼容历史 rows_json 中已移除的字段（如 unregistered）
     public static class AbyssRow {
         private Integer rank;
         private String name;
@@ -32,8 +34,10 @@ public class AbyssReport {
         private Long damage;
         private Integer challenges;
         private Boolean qualified;
-        private Boolean unregistered;
         private Integer points;
         private Boolean absent;
+        /** 家族管理的出勤报备标记：leave=已请假 / unexcused=未请假；null=未标记。
+         *  仅用于出勤预警展示拆分，不改变缺勤/请假次数与积分规则口径。 */
+        private String leaveMark;
     }
 }

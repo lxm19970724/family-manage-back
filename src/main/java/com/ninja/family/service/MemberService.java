@@ -425,7 +425,7 @@ public class MemberService extends ServiceImpl<MemberMapper, Member> {
     public int createMissingFromReport(String tenantId, List<AbyssReport.AbyssRow> rows) {
         int created = 0;
         for (AbyssReport.AbyssRow row : rows) {
-            if (!Boolean.TRUE.equals(row.getUnregistered())) continue;
+            if (row == null || row.getUid() == null || row.getUid().isBlank()) continue;
             if (findByAccount(tenantId, row.getUid()) != null) continue;
             Member m = new Member();
             m.setId(idGen.next("M"));

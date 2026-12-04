@@ -110,6 +110,21 @@ public class AbyssScheduleService {
         return true;
     }
 
+    /** 清空队伍成员：保留队伍本身，仅移除全部成员的队伍归属与队长标记（档案保留） */
+    @Transactional
+    public BizDtos.Result clearMembers(String tenantId, String teamId) {
+        TenantConfig cfg = config(tenantId);
+        if (findTeam(cfg, teamId) == null) return BizDtos.Result.of(false, "队伍不存在");
+        List<Member> members = memberMapper.selectList(Wrappers.lambdaQuery(Member.class)
+                .eq(Member::getTenantId, tenantId).eq(Member::getTeam, teamId));
+        for (Member m : members) {
+            m.setTeam(null);
+            m.setCaptain(false);
+            memberMapper.updateById(m);
+        }
+        return BizDtos.Result.of(true, "已清空 " + members.size() + " 名成员的排班");
+    }
+
     /** 分配成员：成员从原队伍自动移出；目标队超过 10 人则整批拒绝；队长不会被自动换掉 */
     @Transactional
     public BizDtos.Result assign(String tenantId, String teamId, List<String> memberIds) {

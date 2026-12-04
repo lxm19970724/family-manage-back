@@ -202,25 +202,35 @@ public class DataSeeder implements ApplicationRunner {
             r.setChallenges(i >= 92 ? 0 : 20 - i % 10);
             r.setAbsent(i >= 92);
             r.setQualified(i < 60 && i < 92);
-            r.setUnregistered(i == 99);
             rows.add(r);
         }
         report.setRows(rows);
         reportMapper.insert(report);
     }
 
+    /**
+     * 兑换商品种子（v6 · 对齐《忍者必须死3》道具）。
+     * glyph 为图标标识（前端 RewardIcon 按此渲染水墨风 SVG），g1/g2 为卡片深靛渐变。
+     * 列：id, 名称, 说明, 积分, 库存, 限购, glyph, g1, g2
+     */
     private void seedItems() {
+        final String g1 = "#3A4A72";
+        final String g2 = "#2F3A5E";
         Object[][] items = {
-                {"I001", "星渊头像框", "限定头像框", 500, 20, 1},
-                {"I002", "豪杰称号", "稀有称号", 1200, 10, 1},
-                {"I003", "月卡·星辉", "30 天月卡", 800, 50, 2},
-                {"I004", "资源礼包", "游戏资源礼包", 300, 100, 5},
+                {"I001", "68r大月卡", "露月之礼 · 每月勾玉龙血忍币", 866, 9999, 1, "monthcard", g1, g2},
+                {"I002", "45r神龙契约", "小月卡 · 1200勾玉 + 悬赏助力", 628, 9999, 1, "dragon", g1, g2},
+                {"I003", "45r战令", "赛季通行证 · 勾玉符钥匙SSR", 628, 9999, 1, "pass", g1, g2},
+                {"I004", "18r神龙契约", "神龙月卡 · 超值特惠", 266, 9999, 1, "dragon", g1, g2},
+                {"I005", "SS+帧位", "SS+ 品质头像框", 108, 9999, 1, "frame", g1, g2},
+                {"I006", "豪杰称号", "稀有称号", 1200, 10, 1, "title", g1, g2},
+                {"I007", "资源礼包", "游戏资源礼包", 300, 100, 5, "gift", g1, g2},
         };
         for (Object[] it : items) {
             RewardItem item = new RewardItem();
             item.setId((String) it[0]); item.setTenantId(TENANT_ID); item.setName((String) it[1]); item.setDescription((String) it[2]);
             item.setCost((Integer) it[3]); item.setStock((Integer) it[4]); item.setLimitCount((Integer) it[5]);
-            item.setStatus("on"); item.setGlyph("新"); itemMapper.insert(item);
+            item.setStatus("on"); item.setGlyph((String) it[6]); item.setG1((String) it[7]); item.setG2((String) it[8]);
+            itemMapper.insert(item);
         }
     }
 

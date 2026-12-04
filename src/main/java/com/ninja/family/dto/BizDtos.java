@@ -65,6 +65,15 @@ public class BizDtos {
         private List<com.ninja.family.entity.AbyssReport.AbyssRow> rows;
     }
 
+    /** 家族管理为战报行设置出勤报备标记（请假 / 未请假 / 取消标记） */
+    @Data
+    public static class LeaveMarkReq {
+        private String uid;
+        /** leave=已请假 / unexcused=未请假 / 空或 none=清除标记 */
+        private String mark;
+        private String operator;
+    }
+
     @Data
     public static class SettleReq {
         private String week;

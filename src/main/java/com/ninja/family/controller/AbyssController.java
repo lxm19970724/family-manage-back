@@ -61,6 +61,13 @@ public class AbyssController {
         return R.ok(scheduleService.assign(VisitorContext.tenantId(), teamId, req == null ? null : req.getMemberIds()));
     }
 
+    /** 清空队伍成员：保留队伍，仅移除全部成员的队伍归属与队长标记 */
+    @DeleteMapping("/abyss/teams/{teamId}/members")
+    public R<BizDtos.Result> clearMembers(@PathVariable String teamId) {
+        permissionService.require("abyss");
+        return R.ok(scheduleService.clearMembers(VisitorContext.tenantId(), teamId));
+    }
+
     @PostMapping("/abyss/teams/{teamId}/captain")
     public R<BizDtos.Result> setCaptain(@PathVariable String teamId, @RequestBody BizDtos.TeamCaptainReq req) {
         permissionService.require("abyss");
@@ -93,6 +100,16 @@ public class AbyssController {
     public R<BizDtos.Result> importReport(@RequestBody BizDtos.AbyssImportReq req) {
         permissionService.require("records");
         return R.ok(abyssService.importReport(VisitorContext.tenantId(), req));
+    }
+
+    /** 家族管理为战报行设置出勤标记（请假 / 未请假 / 清除），仅影响预警展示拆分，不改变积分 */
+    @PatchMapping("/abyss/reports/{reportId}/leave-mark")
+    public R<AbyssReport> setLeaveMark(@PathVariable String reportId, @RequestBody BizDtos.LeaveMarkReq req) {
+        permissionService.require("records");
+        return R.ok(abyssService.setLeaveMark(VisitorContext.tenantId(), reportId,
+                req == null ? null : req.getUid(),
+                req == null ? null : req.getMark(),
+                req == null ? null : req.getOperator()));
     }
 
     @GetMapping("/abyss/settlements/{week}")

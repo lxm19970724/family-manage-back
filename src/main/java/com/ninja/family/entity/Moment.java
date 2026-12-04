@@ -19,6 +19,9 @@ public class Moment {
     private List<String> images;
     private LocalDateTime time;
     private Integer likes;
+    /** 点赞人名单不落库：应用账号无 DDL 权限无法加列，改由前端 localStorage 判重，后端只维护 likes 计数 */
+    @TableField(exist = false)
+    private List<String> likedBy;
     @TableField(value = "comments_json", typeHandler = com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler.class)
     private List<Comment> comments;
 

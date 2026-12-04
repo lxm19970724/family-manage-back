@@ -48,6 +48,13 @@ public class MemberController {
         return R.ok(abyssService.attendanceWarnings(VisitorContext.tenantId()));
     }
 
+    /** 成员累计出勤档案：只读，跨月汇总请假 / 未请假 / 未标记明细 */
+    @GetMapping("/members/{memberId}/attendance-history")
+    public R<AbyssService.AttendanceHistory> attendanceHistory(@PathVariable String memberId) {
+        permissionService.require("members");
+        return R.ok(abyssService.attendanceHistory(VisitorContext.tenantId(), memberId));
+    }
+
     @GetMapping("/members/{memberId}")
     public R<Member> get(@PathVariable String memberId) {
         return R.ok(memberService.get(VisitorContext.tenantId(), memberId));
