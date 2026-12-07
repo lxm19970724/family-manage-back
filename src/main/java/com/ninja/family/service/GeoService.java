@@ -17,11 +17,15 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 行政区 GeoJSON 下钻服务。
  * - regions/geometry 为公共静态数据，进程内缓存，DB 只在首次/未命中时读。
- * - stats 按成员 region_code 前 2/4/6 位聚合出省/市/区人数，只返回聚合值，不含成员身份信息。
+ * - stats 按成员 region_code 前 2/4/6 位聚合出省/市/区人数，只返回聚合值，不含成员身份信息；
+ *   仅统计当前在册成员，已退出/已移除/账号停用的成员不计入。
  */
 @Service
 @RequiredArgsConstructor
 public class GeoService {
+    /** 未录入地区成员的聚合标识（非数字，避免与行政区 adcode 冲突） */
+    public static final String UNASSIGNED_CODE = "unassigned";
+
     private final GeoRegionMapper regionMapper;
     private final GeoGeometryMapper geometryMapper;
     private final MemberMapper memberMapper;
@@ -75,9 +79,17 @@ public class GeoService {
             if (!p.isEmpty()) parentPrefix = p;
         }
         Map<String, Long> grouped = new LinkedHashMap<>();
+        long unassigned = 0;
         for (Member m : members) {
+            // 已退出家族的成员不再属于当前分布，省/市/县以及「未录入」分组都不计入
+            if (!isCurrentMember(m)) continue;
             String code = effectiveCode(m);
-            if (code == null || code.length() < len) continue;
+            // 未录入（或无法解析）地区的成员：单独计数，不落入任何行政区。
+            if (code == null || code.isBlank()) {
+                unassigned++;
+                continue;
+            }
+            if (code.length() < len) continue;
             String key = code.substring(0, len);
             if (parentPrefix != null && !code.startsWith(parentPrefix)) continue;
             grouped.merge(key, 1L, Long::sum);
@@ -88,6 +100,11 @@ public class GeoService {
             String adcode = level == 1 ? k + "0000" : (len == 6 ? k : k + "00");
             result.add(new RegionCount(adcode, v));
         });
+        // 未录入人数只在全国视角(level=1)暴露：下钻到省市县后这批人无法归属到具体地区，
+        // 若在每级都返回会导致同一批人在每个行政区重复统计。用非数字 adcode 供前端识别。
+        if (level == 1 && unassigned > 0) {
+            result.add(new RegionCount(UNASSIGNED_CODE, unassigned));
+        }
         return result;
     }
 
@@ -116,6 +133,13 @@ public class GeoService {
         String code = m.getRegionCode();
         if (code != null && !code.isBlank()) return code;
         return codeResolver.resolve(m.getProvince(), m.getCity(), m.getDistrict());
+    }
+
+    /** 当前在册成员：与 MemberService 的在职判定保持一致（status 为空按在册处理） */
+    private boolean isCurrentMember(Member m) {
+        String status = m.getStatus();
+        if ("left".equals(status) || "removed".equals(status)) return false;
+        return !"inactive".equals(m.getAccountStatus());
     }
 
     /** 清除缓存（导入数据后调用） */

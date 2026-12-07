@@ -112,7 +112,10 @@ public class RuleEngineService {
         ctx.setFriday(friday);
         ctx.setScope("RPT|" + (report == null ? friday : AbyssService.dateOf(report)));
         ctx.setMonth(YearMonth.from(friday));
-        ctx.setOperator(operator == null ? "系统" : operator);
+        // 战报上传人的 Excel 字段可能为空或字面量 "none"，不作为操作人展示，统一归为「系统」
+        String normalizedOperator = (operator == null || operator.isBlank()
+                || "none".equalsIgnoreCase(operator.trim())) ? "系统" : operator.trim();
+        ctx.setOperator(normalizedOperator);
 
         TenantConfig familyConfig = configMapper.selectById(tenantId);
         TenantConfig.Thresholds th = familyConfig == null || familyConfig.getThresholds() == null

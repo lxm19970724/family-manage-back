@@ -1,7 +1,6 @@
 package com.ninja.family.security;
 
 import com.ninja.family.common.BusinessException;
-import com.ninja.family.service.RegionGuardService;
 import io.jsonwebtoken.Claims;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -18,7 +17,6 @@ public class AuthInterceptor implements HandlerInterceptor {
     private final JwtUtil jwtUtil;
     private final TokenUtil tokenUtil;
     private final SubscriptionGuard subscriptionGuard;
-    private final RegionGuardService regionGuard;
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
@@ -52,28 +50,12 @@ public class AuthInterceptor implements HandlerInterceptor {
             throw BusinessException.forbidden("租户管理员仅可访问家族管理，无权访问家族内部管理");
         }
 
-        // 地区强制录入：分发账号豁免；其余账号未录入省/市/区时，只允许会话与地区录入接口。
-        // 放在拦截器层避免任何未挂权限点的读取接口成为绕过入口。
-        if (regionGuard.status(tenantId, account).isRegionRequired()
-                && !isRegionFlowAllowed(request.getRequestURI())) {
-            throw new BusinessException(4282, 403, "请先录入所在地区后再使用系统");
-        }
+        // 地区信息仅用于「成员分布」统计，不再作为全局准入门槛：
+        // 未录入省/市/县的成员可正常使用全部功能，其人数在 /geo/stats 中归入「未录入」分组。
 
         // 每次请求校验订阅状态，到期即拒绝（会话中途到期也能拦住）
         subscriptionGuard.assertActive(tenantId);
         return true;
-    }
-
-    /** 未完成地区录入时仍可访问的接口：会话、地区树（已免鉴权）与地区保存 */
-    private static boolean isRegionFlowAllowed(String uri) {
-        String path = uri == null ? "" : uri;
-        return path.equals("/api/auth/me")
-                || path.equals("/api/auth/logout")
-                || path.equals("/api/auth/health")
-                || path.equals("/api/health")
-                || path.equals("/api/me")
-                || path.equals("/api/me/region")
-                || path.startsWith("/api/geo/");
     }
 
     private static boolean isAdminAllowed(String uri) {

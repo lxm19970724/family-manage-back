@@ -14,20 +14,33 @@ public class Moment {
     private String tenantId;
     @TableField("member_id")
     private String memberId;
+    /** 作者昵称：由 ContentService 从 t_member 按 member_id 填充（非表字段，避免暴露 memberId 兜底串） */
+    @TableField(exist = false)
+    private String memberName;
+    /** 作者头像：由 ContentService 从 t_member 填充（非表字段） */
+    @TableField(exist = false)
+    private String memberAvatar;
     private String content;
     @TableField(value = "images_json", typeHandler = com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler.class)
     private List<String> images;
     private LocalDateTime time;
     private Integer likes;
-    /** 点赞人名单不落库：应用账号无 DDL 权限无法加列，改由前端 localStorage 判重，后端只维护 likes 计数 */
+    /** 点赞人昵称列表：由 ContentService 从 t_moment_like 填充（非表字段） */
     @TableField(exist = false)
     private List<String> likedBy;
-    @TableField(value = "comments_json", typeHandler = com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler.class)
+    /** 当前登录成员是否已赞：由 ContentService 按 t_moment_like 判定（非表字段） */
+    @TableField(exist = false)
+    private Boolean likedByMe;
+    /** 评论明细：由 ContentService 从 t_moment_comment 填充；旧 comments_json 仅作历史兼容不再写入 */
+    @TableField(exist = false)
     private List<Comment> comments;
 
     @Data
     public static class Comment {
+        private String memberId;
         private String name;
         private String text;
+        /** 评论时间（yyyy-MM-dd HH:mm）；历史迁移数据回退为动态时间 */
+        private String time;
     }
 }

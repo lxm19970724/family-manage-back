@@ -639,7 +639,8 @@ public class AbyssService {
         ledger.setAmount(points);
         ledger.setType("auto");
         ledger.setReason(reason);
-        ledger.setOperator(operator == null ? "系统" : operator);
+        ledger.setOperator(operator == null || operator.isBlank()
+                || "none".equalsIgnoreCase(operator.trim()) ? "系统" : operator.trim());
         ledger.setAutoKey(autoKey);
         ledger.setAutoScope(scope);
         ledgerMapper.insert(ledger);

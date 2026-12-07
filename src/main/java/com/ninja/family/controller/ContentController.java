@@ -71,7 +71,7 @@ public class ContentController {
     @GetMapping("/moments")
     public R<PageResult<Moment>> moments(@RequestParam(defaultValue = "1") int page,
                                          @RequestParam(defaultValue = "20") int size) {
-        return R.ok(contentService.moments(VisitorContext.tenantId(), page, size));
+        return R.ok(contentService.moments(VisitorContext.tenantId(), page, size, VisitorContext.memberId()));
     }
 
     @PostMapping("/moments/{id}/moderate")
@@ -117,13 +117,16 @@ public class ContentController {
         return R.ok(contentService.deleteMoment(VisitorContext.tenantId(), VisitorContext.current().getMemberId(), id));
     }
 
+    /** 点赞/取消点赞：以 t_moment_like 明细判重（跨设备），昵称取自登录主体存快照 */
     @PostMapping("/me/moments/{id}/like")
     public R<Map<String, Object>> like(@PathVariable String id, @RequestParam(defaultValue = "true") boolean liked) {
-        return R.ok(contentService.toggleLike(VisitorContext.tenantId(), id, liked));
+        return R.ok(contentService.toggleLike(VisitorContext.tenantId(), id, liked,
+                VisitorContext.memberId(), VisitorContext.current().getName()));
     }
 
     @PostMapping("/me/moments/{id}/comments")
     public R<Boolean> comment(@PathVariable String id, @RequestBody BizDtos.CommentReq req) {
-        return R.ok(contentService.comment(VisitorContext.tenantId(), id, VisitorContext.current().getName(), req.getText()));
+        return R.ok(contentService.comment(VisitorContext.tenantId(), id, VisitorContext.memberId(),
+                VisitorContext.current().getName(), req.getText()));
     }
 }
