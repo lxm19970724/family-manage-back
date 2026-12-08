@@ -1,9 +1,11 @@
 package com.ninja.family.controller;
 
+import com.ninja.family.common.BusinessException;
 import com.ninja.family.common.R;
 import com.ninja.family.dto.BizDtos;
 import com.ninja.family.entity.AbyssReport;
 import com.ninja.family.entity.TenantConfig;
+import com.ninja.family.security.LoginUser;
 import com.ninja.family.security.VisitorContext;
 import com.ninja.family.service.AbyssScheduleService;
 import com.ninja.family.service.AbyssService;
@@ -70,7 +72,15 @@ public class AbyssController {
 
     @PostMapping("/abyss/teams/{teamId}/captain")
     public R<BizDtos.Result> setCaptain(@PathVariable String teamId, @RequestBody BizDtos.TeamCaptainReq req) {
-        permissionService.require("abyss");
+        // 家族管理走 abyss 权限强制指定；普通成员仅允许「本队现任队长」本人转让
+        LoginUser me = VisitorContext.current();
+        if (me == null) throw new BusinessException(4010, 401, "未登录");
+        if (permissionService.can(me, "abyss")) {
+            permissionService.require("abyss");
+        } else {
+            scheduleService.assertCaptainTransferAllowed(
+                    me.getTenantId(), teamId, me.getAccount(), me.getMemberId());
+        }
         return R.ok(scheduleService.setCaptain(VisitorContext.tenantId(), teamId,
                 req == null ? null : req.getMemberId(),
                 req == null ? null : req.getNoticeTitle(),

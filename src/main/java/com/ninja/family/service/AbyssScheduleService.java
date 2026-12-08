@@ -168,6 +168,20 @@ public class AbyssScheduleService {
     }
 
     /**
+     * 队长转让校验（普通成员走此路径；家族管理由 Controller 的 abyss 权限放行，不经过这里）。
+     * 仅当操作者本人是「目标队伍的现任队长」时允许转让，避免普通成员互相乱改队长。
+     */
+    public void assertCaptainTransferAllowed(String tenantId, String teamId, String account, String operatorMemberId) {
+        Member me = findMe(tenantId, account, operatorMemberId);
+        if (me == null || !isActive(me)) {
+            throw BusinessException.forbidden("成员身份未登记，无法转让队长");
+        }
+        if (!teamId.equals(me.getTeam()) || !Boolean.TRUE.equals(me.getCaptain())) {
+            throw BusinessException.forbidden("只有本队现任队长可以转让队长");
+        }
+    }
+
+    /**
      * 设置队长：目标必须在本队且在职；同队其他队长标记自动清除。
      * 队长真实发生变动时，自动发布一条「仅本队可见」的公告（文案由前端预填、家族管理可修改）。
      */
